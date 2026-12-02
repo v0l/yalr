@@ -41,7 +41,11 @@ impl HealthProbe {
         }
         match tokio::time::timeout(Duration::from_secs(5), provider.fetch_quota()).await {
             Ok(Some(quota)) => {
-                let _ = self.db.record_quota_snapshots(&name, &quota, chrono::Utc::now().timestamp_millis()).await;
+                let now_ms = chrono::Utc::now().timestamp_millis();
+                let _ = self.db.record_quota_snapshots(&name, &quota, now_ms).await;
+                if let Some((_, outlook)) = crate::quota_outlook::worst_outlook(&self.db, &name, &quota, now_ms).await {
+                    self.router.metrics_store.set_quota_outlook(&name, outlook);
+                }
                 self.router.metrics_store.emitter().emit_quota(&name, quota, None)
             }
             Ok(None) => {}

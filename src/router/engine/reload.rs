@@ -172,7 +172,7 @@ fn build_tables(
             providers = ?entry_names,
             "Loaded routing config"
         );
-        tables.insert(rc.name.clone(), RoutingTable::with_children(entries, children, StrategyKind::from_str(&rc.strategy)));
+        tables.insert(rc.name.clone(), RoutingTable::with_children(entries, children, StrategyKind::from_str(&rc.strategy)).with_quota_tiebreak(rc.quota_tiebreak));
     }
 
     let model_names: HashMap<i64, &String> = model_records.iter().map(|m| (m.id, &m.name)).collect();

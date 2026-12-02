@@ -37,6 +37,10 @@ pub struct RoutingConfigUpdateRequest {
     pub input_modalities: Option<Vec<String>>,
     #[serde(default)]
     pub output_modalities: Option<Vec<String>>,
+    #[serde(default)]
+    pub quota_tiebreak: Option<bool>,
+    #[serde(default)]
+    pub quota_warn_hours: Option<f64>,
 }
 
 #[derive(Deserialize)]
@@ -71,6 +75,8 @@ pub struct RoutingConfigFullResponse {
     pub health_check_interval_seconds: i32,
     pub health_check_timeout_seconds: i32,
     pub owner_user_id: Option<i64>,
+    pub quota_tiebreak: bool,
+    pub quota_warn_hours: Option<f64>,
     pub created_at: crate::db::Timestamp,
     pub updated_at: crate::db::Timestamp,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -160,10 +166,30 @@ async fn full_response(state: &AppState, config: RoutingConfig) -> Result<Routin
         health_check_interval_seconds: config.health_check_interval_seconds,
         health_check_timeout_seconds: config.health_check_timeout_seconds,
         owner_user_id: config.owner_user_id,
+        quota_tiebreak: config.quota_tiebreak,
+        quota_warn_hours: config.quota_warn_hours,
         created_at: config.created_at,
         updated_at: config.updated_at,
         providers: members.iter().map(|m| member_response(m, &providers, &configs)).collect(),
     })
+}
+
+async fn store_quota_settings(
+    state: &AppState,
+    config: RoutingConfig,
+    tiebreak: Option<bool>,
+    warn_hours: Option<f64>,
+) -> Result<RoutingConfig, TenantError> {
+    if tiebreak.is_none() && warn_hours.is_none() {
+        return Ok(config);
+    }
+    if warn_hours.is_some_and(|h| !h.is_finite() || h < 0.0) {
+        return Err(bad_request("quota_warn_hours must be zero or more"));
+    }
+    let on = tiebreak.unwrap_or(config.quota_tiebreak);
+    let hours = warn_hours.or(config.quota_warn_hours);
+    state.db.set_routing_config_quota_settings(config.id, on, hours).await.map_err(internal)?;
+    state.db.get_routing_config(config.id).await.map_err(internal)?.ok_or_else(|| not_found("Routing config not found"))
 }
 
 async fn reload(state: &AppState) -> Result<(), TenantError> {
@@ -235,6 +261,7 @@ pub async fn update_routing_config(
     let updated = state.db.update_routing_config(id, updates).await.map_err(internal)?;
     let declared = requested.apply(updated.declared_modalities());
     let updated = store_modalities(&state, updated, &declared).await?;
+    let updated = store_quota_settings(&state, updated, request.quota_tiebreak, request.quota_warn_hours).await?;
     reload(&state).await?;
     Ok(Json(full_response(&state, updated).await?))
 }

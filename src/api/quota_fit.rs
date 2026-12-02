@@ -72,6 +72,52 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn routing_config_quota_settings_default_off_and_round_trip() {
+        let t = tenancy().await;
+        let made = r#"{"name":"q","strategy":"round_robin","health_check_enabled":false,"health_check_interval_seconds":30,"health_check_timeout_seconds":5}"#;
+        let (status, body) = t.call(&t.admin, "POST", "/api/routing-configs", made).await;
+        assert_eq!(status, 200, "{body}");
+        assert_eq!(body["quota_tiebreak"], false);
+        assert!(body["quota_warn_hours"].is_null());
+        let id = body["id"].as_i64().unwrap();
+        let (status, body) = t
+            .call(&t.admin, "PUT", &format!("/api/routing-configs/{id}"), r#"{"quota_tiebreak":true,"quota_warn_hours":6.5}"#)
+            .await;
+        assert_eq!(status, 200, "{body}");
+        assert_eq!((body["quota_tiebreak"].clone(), body["quota_warn_hours"].clone()), (true.into(), 6.5.into()));
+        let (status, _) = t.call(&t.admin, "PUT", &format!("/api/routing-configs/{id}"), r#"{"quota_warn_hours":-1}"#).await;
+        assert_eq!(status, 400);
+    }
+
+    #[tokio::test]
+    async fn provider_health_quota_carries_the_exhaustion_fields() {
+        let t = tenancy().await;
+        let slug = t.alice_provider().await;
+        let name = t.state.db.get_provider_by_slug(&slug).await.unwrap().unwrap().name;
+        let now = chrono::Utc::now().timestamp_millis();
+        let reset = now + 10 * 3_600_000;
+        let snap = |pct: f32| crate::providers::provider_trait::QuotaSnapshot {
+            used_pct: Some(pct),
+            window: Some("7d".into()),
+            status: Some("allowed".into()),
+            resets_at: Some(reset),
+            ..Default::default()
+        };
+        let state = t.state.clone();
+        state.db.record_quota_snapshots(&name, &[snap(40.0)], now - 3_600_000).await.unwrap();
+        state.db.record_quota_snapshots(&name, &[snap(50.0)], now).await.unwrap();
+        state.metrics_emitter.emit_quota(&name, vec![snap(50.0)], None);
+        let (status, body) = t.get(&t.alice, "/api/providers").await;
+        assert_eq!(status, 200, "{body}");
+        let quota = &body["providers"][0]["health"]["quota"];
+        assert_eq!(quota["used_pct"], 50.0);
+        assert!(quota["burn_pct_per_hour"].as_f64().unwrap() > 9.0);
+        assert!(quota["exhausts_at_ms"].as_i64().unwrap() > now);
+        assert!(quota["spare_pct_at_reset"].as_f64().unwrap() < 0.0);
+        assert!(quota["exhausts_hours_before_reset"].as_f64().unwrap() > 4.0);
+    }
+
+    #[tokio::test]
     async fn the_endpoint_warns_on_a_thin_history_and_is_owner_scoped() {
         let t = tenancy().await;
         let slug = t.alice_provider().await;

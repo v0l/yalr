@@ -97,6 +97,7 @@ struct RoutingTable {
     children: Vec<ChildEntry>,
     strategy: StrategyKind,
     rr_counter: Arc<AtomicUsize>,
+    quota_tiebreak: bool,
 }
 
 impl RoutingTable {
@@ -120,7 +121,13 @@ impl RoutingTable {
             children,
             strategy,
             rr_counter: Arc::new(AtomicUsize::new(0)),
+            quota_tiebreak: false,
         }
+    }
+
+    fn with_quota_tiebreak(mut self, on: bool) -> Self {
+        self.quota_tiebreak = on;
+        self
     }
 
     fn is_empty(&self) -> bool {
@@ -701,6 +708,14 @@ impl Router {
             }
 
             healthy.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+            if table.quota_tiebreak {
+                let runs_out = |group: &Vec<Candidate>| group.iter().any(|c| self.metrics_store.quota_runs_out_before_reset(c.provider.name()));
+                healthy.sort_by(|a, b| {
+                    a.0.partial_cmp(&b.0)
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                        .then_with(|| runs_out(&a.1).cmp(&runs_out(&b.1)))
+                });
+            }
             if !healthy.is_empty() {
                 let candidates = healthy.into_iter().flat_map(|(_, c)| c).collect();
                 return Ok(Ranked { tier: Tier::Healthy, retry_ms: 0, candidates });
@@ -2571,6 +2586,34 @@ mod tests {
             candidates[0].0.name(), "Heavy",
             "Provider with lower load/weight ratio should be preferred even with higher absolute in-flight"
         );
+    }
+
+    #[tokio::test]
+    async fn the_quota_tiebreak_prefers_the_account_that_lasts_to_the_reset() {
+        let (router, metrics_store) = setup_test_router().await;
+        let a = Arc::new(OpenAiProvider::new("Aa", Some("aa"), "http://localhost:8001", Some("key")));
+        let b = Arc::new(OpenAiProvider::new("Bb", Some("bb"), "http://localhost:8002", Some("key")));
+        let entries = || {
+            [a.clone(), b.clone()]
+                .into_iter()
+                .map(|p| ProviderEntry { provider: p, model_override: None, weight: 1, extra_body: Default::default() })
+                .collect::<Vec<_>>()
+        };
+        {
+            let mut tables = router.routing_tables.write().await;
+            tables.insert("off".into(), RoutingTable::new(entries()));
+            tables.insert("on".into(), RoutingTable::new(entries()).with_quota_tiebreak(true));
+        }
+        metrics_store.set_quota_outlook(
+            "Aa",
+            crate::quota_outlook::QuotaOutlook { exhausts_hours_before_reset: Some(3.0), ..Default::default() },
+        );
+        let mut seen_off = std::collections::HashSet::new();
+        for _ in 0..4 {
+            seen_off.insert(router.collect_candidates("off").await[0].0.name().to_string());
+            assert_eq!(router.collect_candidates("on").await[0].0.name(), "Bb");
+        }
+        assert_eq!(seen_off.len(), 2, "without the setting both rotate");
     }
 
     #[tokio::test]

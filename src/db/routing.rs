@@ -71,6 +71,21 @@ impl Database {
         self.get_routing_config(id).await?.ok_or(sqlx::Error::RowNotFound)
     }
 
+    pub async fn set_routing_config_quota_settings(
+        &self,
+        id: i64,
+        tiebreak: bool,
+        warn_hours: Option<f64>,
+    ) -> Result<(), sqlx::Error> {
+        sqlx::query("UPDATE routing_config SET quota_tiebreak = ?, quota_warn_hours = ? WHERE id = ?")
+            .bind(tiebreak)
+            .bind(warn_hours.filter(|h| h.is_finite() && *h > 0.0))
+            .bind(id)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
     pub async fn delete_routing_config(&self, id: i64) -> Result<bool, sqlx::Error> {
         let result = sqlx::query("DELETE FROM routing_config WHERE id = ?").bind(id).execute(&self.pool).await?;
         Ok(result.rows_affected() > 0)

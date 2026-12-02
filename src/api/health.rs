@@ -52,10 +52,24 @@ pub struct ProviderHealthEntry {
     pub balance: Option<crate::providers::provider_trait::CurrencyAmount>,
     /// Most-consumed quota window ("first to stop") for compact card display.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub quota: Option<crate::providers::provider_trait::QuotaSnapshot>,
+    pub quota: Option<QuotaView>,
     /// All enforced quota windows for this provider (for the detail modal).
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub quotas: Vec<crate::providers::provider_trait::QuotaSnapshot>,
+}
+
+#[derive(Serialize)]
+pub struct QuotaView {
+    #[serde(flatten)]
+    pub snapshot: crate::providers::provider_trait::QuotaSnapshot,
+    #[serde(flatten)]
+    pub outlook: crate::quota_outlook::QuotaOutlook,
+}
+
+async fn quota_view(state: &AppState, provider: &str, quotas: Option<&[crate::providers::provider_trait::QuotaSnapshot]>) -> Option<QuotaView> {
+    let now_ms = chrono::Utc::now().timestamp_millis();
+    let (snapshot, outlook) = crate::quota_outlook::worst_outlook(&state.db, provider, quotas?, now_ms).await?;
+    Some(QuotaView { snapshot, outlook })
 }
 
 #[derive(Serialize)]
@@ -134,9 +148,7 @@ pub async fn build_provider_health_entry(
         rate_limited,
         reason: state.metrics_store.health_reason(name).await,
         balance: state.metrics_store.get_balance(name).await,
-        quota: quotas
-            .as_deref()
-            .and_then(crate::providers::quota::worst_quota),
+        quota: quota_view(state, name, quotas.as_deref()).await,
         quotas: quotas.unwrap_or_default(),
     }
 }

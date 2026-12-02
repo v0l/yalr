@@ -496,6 +496,7 @@ pub struct MetricsStore {
     max_history_snapshots: usize,
     /// Database for persisting history snapshots across restarts
     db: Arc<std::sync::Mutex<Option<Arc<crate::db::Database>>>>,
+    outlooks: Arc<std::sync::RwLock<std::collections::HashMap<String, crate::quota_outlook::QuotaOutlook>>>,
 }
 
 /// Type alias for MetricsStore - now cloneable with internal Arc<Mutex>
@@ -554,7 +555,22 @@ impl MetricsStore {
             history: Arc::new(RwLock::new(VecDeque::with_capacity(history_max))),
             max_history_snapshots: history_max,
             db: Arc::new(std::sync::Mutex::new(None)),
+            outlooks: Default::default(),
         }
+    }
+
+    pub fn set_quota_outlook(&self, provider: &str, outlook: crate::quota_outlook::QuotaOutlook) {
+        if let Ok(mut map) = self.outlooks.write() {
+            map.insert(provider.to_string(), outlook);
+        }
+    }
+
+    pub fn quota_runs_out_before_reset(&self, provider: &str) -> bool {
+        self.outlooks
+            .read()
+            .ok()
+            .and_then(|m| m.get(provider).map(|o| o.runs_out_before_reset()))
+            .unwrap_or(false)
     }
 
     /// Set the database for persisting history snapshots.

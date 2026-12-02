@@ -192,6 +192,10 @@ pub struct RoutingConfig {
     pub output_modalities: Option<String>,
     #[sqlx(default)]
     pub owner_user_id: Option<i64>,
+    #[sqlx(default)]
+    pub quota_tiebreak: bool,
+    #[sqlx(default)]
+    pub quota_warn_hours: Option<f64>,
 }
 
 #[derive(Clone, Debug, sqlx::FromRow)]
