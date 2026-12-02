@@ -12,7 +12,7 @@ function sats(n: number): string {
 
 export default function ModelPriceTable({ models }: { models: Model[] }) {
   return (
-    <table className="table-scan w-full">
+    <div className="overflow-x-auto"><table className="table-scan w-full whitespace-nowrap">
       <thead>
         <tr className="border-b border-border/50 text-left">
           <th className="px-4 py-2.5 font-mono text-[10px] font-medium uppercase tracking-[0.1em] text-muted-foreground">Model</th>
@@ -46,6 +46,6 @@ export default function ModelPriceTable({ models }: { models: Model[] }) {
           </tr>
         ))}
       </tbody>
-    </table>
+    </table></div>
   )
 }

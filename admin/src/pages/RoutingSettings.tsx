@@ -65,7 +65,7 @@ export default function RoutingSettings() {
       <div className="panel space-y-3 p-4">
         <p className="font-mono text-[10px] uppercase tracking-[0.1em] text-muted-foreground">Per model overrides</p>
         {settings.models.length > 0 && (
-          <table className="w-full font-mono text-[12px]">
+          <div className="overflow-x-auto"><table className="w-full whitespace-nowrap font-mono text-[12px]">
             <tbody>
               {settings.models.map(m => (
                 <tr key={m.model} className="border-b border-border/50">
@@ -82,7 +82,7 @@ export default function RoutingSettings() {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </table></div>
         )}
         <div className="flex gap-2">
           <Input value={model} onChange={e => setModel(e.target.value)} placeholder="vendor/model" className="font-mono bg-surface border-border text-foreground" />

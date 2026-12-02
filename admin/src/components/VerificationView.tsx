@@ -47,7 +47,7 @@ export function VerificationLine({ v }: { v: VerificationSummary }) {
 
 export function ProbeTable({ run }: { run: VerificationDetail }) {
   return (
-    <table className="w-full font-mono text-[10px]">
+    <div className="overflow-x-auto"><table className="w-full whitespace-nowrap font-mono text-[10px]">
       <thead>
         <tr className="border-b border-border/50 text-left uppercase tracking-[0.08em] text-muted-foreground">
           <th className="px-1 py-1 font-medium">Probe</th>
@@ -70,7 +70,7 @@ export function ProbeTable({ run }: { run: VerificationDetail }) {
           </tr>
         ))}
       </tbody>
-    </table>
+    </table></div>
   )
 }
 

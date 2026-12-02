@@ -266,7 +266,7 @@ export default function RequestLogDetail() {
 
       {(detail.attempt_log_parsed?.length ?? 0) > 1 && (
         <Panel title="Attempts">
-          <table className="w-full">
+          <div className="overflow-x-auto"><table className="w-full whitespace-nowrap">
             <tbody>
               {detail.attempt_log_parsed!.map((a, i) => (
                 <tr key={i} className="border-b border-border/50 last:border-0">
@@ -277,7 +277,7 @@ export default function RequestLogDetail() {
                 </tr>
               ))}
             </tbody>
-          </table>
+          </table></div>
         </Panel>
       )}
 

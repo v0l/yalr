@@ -88,7 +88,7 @@ export default function ProviderDetail() {
           </div>
           <div className="panel p-4">
             <div className="font-mono text-[10px] uppercase tracking-[0.1em] text-muted-foreground mb-2">Models</div>
-            <table className="w-full table-scan">
+            <div className="overflow-x-auto"><table className="w-full table-scan whitespace-nowrap">
               <thead>
                 <tr className="border-b border-border/50 text-left font-mono text-[10px] uppercase tracking-[0.1em] text-muted-foreground">
                   <th className="px-2 py-2 font-medium">Model</th>
@@ -109,7 +109,7 @@ export default function ProviderDetail() {
                   </tr>
                 ))}
               </tbody>
-            </table>
+            </table></div>
           </div>
         </>
       )}

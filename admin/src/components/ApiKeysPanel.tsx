@@ -57,7 +57,7 @@ export default function ApiKeysPanel({ onError }: { onError: (message: string | 
           <p className="font-mono text-[11px] text-muted-foreground">Shown once. Save it now.</p>
         </div>
       )}
-      <table className="w-full">
+      <div className="overflow-x-auto"><table className="w-full whitespace-nowrap">
         <tbody>
           {keys.length === 0 ? (
             <tr><td className="px-2 py-6 text-center font-mono text-[12px] text-muted-foreground">{'>'} NO KEYS YET</td></tr>
@@ -72,7 +72,7 @@ export default function ApiKeysPanel({ onError }: { onError: (message: string | 
             </tr>
           ))}
         </tbody>
-      </table>
+      </table></div>
     </div>
   )
 }
