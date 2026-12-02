@@ -346,6 +346,8 @@ pub fn refresh_profile(state: &Arc<AppState>, user: &User) {
     crate::discovery::profile::refresh_in_background(state.db.clone(), relays, user.clone());
 }
 
+const X_API_KEY: &str = "x-api-key";
+
 pub async fn auth_middleware(
     State(state): State<Arc<AppState>>,
     mut req: Request,
@@ -355,6 +357,19 @@ pub async fn auth_middleware(
         .get(header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
         .map(|s| s.to_string());
+
+    if auth_header.is_none() {
+        let key = req.headers().get(X_API_KEY).and_then(|v| v.to_str().ok()).map(str::trim);
+        if let Some(key) = key.filter(|k| !k.is_empty()) {
+            return match validate_api_key(&state, key).await? {
+                Some(authenticated_user) => {
+                    req.extensions_mut().insert(authenticated_user);
+                    Ok(next.run(req).await)
+                }
+                None => Ok(crate::api::anthropic::errors::invalid_api_key()),
+            };
+        }
+    }
 
     if let Some(auth) = &auth_header {
         if auth.starts_with("Nostr ") {
@@ -402,7 +417,7 @@ pub async fn optional_auth_middleware(
     req: Request,
     next: Next,
 ) -> Result<Response, StatusCode> {
-    if req.headers().contains_key(header::AUTHORIZATION) {
+    if req.headers().contains_key(header::AUTHORIZATION) || req.headers().contains_key(X_API_KEY) {
         return auth_middleware(State(state), req, next).await;
     }
     Ok(next.run(req).await)
