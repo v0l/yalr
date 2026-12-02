@@ -77,6 +77,32 @@ async fn a_cooling_provider_is_listed_as_skipped_with_its_reason() {
 }
 
 #[tokio::test]
+async fn a_degraded_provider_is_listed_as_skipped_with_reason_degraded() {
+    let w = world().await;
+    let poor = Listed::new("poor", &["x"]);
+    let well = Listed::new("well", &["x"]);
+    w.router.add_provider(poor.clone()).await;
+    w.router.add_provider(well.clone()).await;
+    w.router.register_route("code", vec![poor, well]).await;
+    w.metrics
+        .record(crate::metrics::ProviderMetrics {
+            provider: "poor".to_string(),
+            model: String::new(),
+            timestamp_ms: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_millis() as u64,
+            event: crate::metrics::MetricsEvent::Balance(crate::providers::CurrencyAmount::Msats(0)),
+            user: None,
+        })
+        .await;
+    let ranked = w.router.collect_routed("code", None, None).await.unwrap();
+    assert_eq!(ranked[0].provider.name(), "well");
+    let skipped = ranked[0].selection.clone().unwrap().skipped;
+    assert_eq!(skipped, vec![crate::router::selection::Skipped::new("poor", "degraded")]);
+}
+
+#[tokio::test]
 async fn the_chat_trace_carries_the_selection_of_the_serving_provider() {
     let w = world().await;
     let a = Listed::new("a", &["x"]);
