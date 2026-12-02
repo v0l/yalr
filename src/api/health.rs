@@ -64,12 +64,22 @@ pub struct QuotaView {
     pub snapshot: crate::providers::provider_trait::QuotaSnapshot,
     #[serde(flatten)]
     pub outlook: crate::quota_outlook::QuotaOutlook,
+    pub exhaustion_warning: bool,
 }
 
 async fn quota_view(state: &AppState, provider: &str, quotas: Option<&[crate::providers::provider_trait::QuotaSnapshot]>) -> Option<QuotaView> {
     let now_ms = chrono::Utc::now().timestamp_millis();
     let (snapshot, outlook) = crate::quota_outlook::worst_outlook(&state.db, provider, quotas?, now_ms).await?;
-    Some(QuotaView { snapshot, outlook })
+    let warn_hours = state
+        .db
+        .list_routing_configs()
+        .await
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|c| c.quota_warn_hours)
+        .fold(None, |least: Option<f64>, h| Some(least.map_or(h, |l| l.min(h))));
+    let exhaustion_warning = outlook.warns(warn_hours);
+    Some(QuotaView { snapshot, outlook, exhaustion_warning })
 }
 
 #[derive(Serialize)]

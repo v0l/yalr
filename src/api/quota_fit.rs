@@ -115,6 +115,21 @@ mod tests {
         assert!(quota["exhausts_at_ms"].as_i64().unwrap() > now);
         assert!(quota["spare_pct_at_reset"].as_f64().unwrap() < 0.0);
         assert!(quota["exhausts_hours_before_reset"].as_f64().unwrap() > 4.0);
+        assert_eq!(quota["exhaustion_warning"], false);
+        let config = state
+            .db
+            .create_routing_config(crate::db::NewRoutingConfig {
+                name: "w".into(),
+                strategy: "round_robin".into(),
+                health_check_enabled: false,
+                health_check_interval_seconds: 30,
+                health_check_timeout_seconds: 5,
+            })
+            .await
+            .unwrap();
+        state.db.set_routing_config_quota_settings(config.id, false, Some(2.0)).await.unwrap();
+        let (_, body) = t.get(&t.alice, "/api/providers").await;
+        assert_eq!(body["providers"][0]["health"]["quota"]["exhaustion_warning"], true);
     }
 
     #[tokio::test]
