@@ -52,7 +52,7 @@ export default function QuotaCostPanel() {
         <div className="font-mono text-[10px] uppercase tracking-[0.1em] text-muted-foreground">Cost per percent of window</div>
         <div className="flex gap-1 flex-wrap">
           {WINDOWS.map(w => (
-            <button key={w} onClick={() => setWindow(w)} className={`font-mono text-[11px] uppercase tracking-wider px-2 py-1 border ${window === w ? 'border-brand/40 bg-brand/10 text-brand' : 'border-border text-muted-foreground hover:text-foreground'}`}>{w}</button>
+            <button key={w} onClick={() => setWindow(w)} className={`font-mono text-[11px] uppercase tracking-wider px-2 py-1 border ${window === w ? 'border-brand/40 bg-brand/10 text-brand' : 'border-border text-muted-foreground hover:text-foreground'}`}>{w} window</button>
           ))}
           {RANGES.map(r => (
             <button key={r} onClick={() => setDays(r)} className={`font-mono text-[11px] uppercase tracking-wider px-2 py-1 border ${days === r ? 'border-brand/40 bg-brand/10 text-brand' : 'border-border text-muted-foreground hover:text-foreground'}`}>{r === 1 ? '24h' : `${r}d`}</button>
