@@ -64,6 +64,21 @@ fn add(total: &mut TokenMix, mix: &TokenMix) {
     total.seconds += mix.seconds;
 }
 
+pub fn consumed_pct(readings: &[QuotaReading]) -> f64 {
+    let mut total = 0.0;
+    let mut prev: Option<&QuotaReading> = None;
+    for r in readings {
+        if let Some(p) = prev {
+            let same_cycle = r.status != crate::db::RESET_STATUS && p.resets_at_ms == r.resets_at_ms;
+            if same_cycle && r.used_pct > p.used_pct {
+                total += r.used_pct - p.used_pct;
+            }
+        }
+        prev = Some(r);
+    }
+    total
+}
+
 pub fn build_intervals(readings: &[QuotaReading], requests: &[RequestUse]) -> Vec<Interval> {
     let mut out = Vec::new();
     for pair in readings.windows(2) {
@@ -405,6 +420,54 @@ mod tests {
 
     fn request(at: i64, output: f64) -> RequestUse {
         RequestUse { completed_ms: at, mix: mix(0.0, 0.0, 0.0, output) }
+    }
+
+    #[test]
+    fn consumed_pct_sums_positive_deltas_and_restarts_after_each_reset() {
+        let readings = [
+            reading(1000, 10.0, "allowed", 5000),
+            reading(2000, 30.0, "allowed", 5000),
+            reading(5000, 0.0, crate::db::RESET_STATUS, 9000),
+            reading(5500, 5.0, "allowed", 9000),
+            reading(6000, 25.0, "allowed", 9000),
+            reading(9000, 0.0, crate::db::RESET_STATUS, 13000),
+            reading(9500, 2.5, "allowed", 13000),
+            reading(9800, 1.0, "allowed", 13000),
+            reading(9900, 4.0, "allowed", 13000),
+        ];
+        let got = consumed_pct(&readings);
+        assert!((got - (20.0 + 5.0 + 20.0 + 2.5 + 3.0)).abs() < 1e-9, "{got}");
+    }
+
+    #[test]
+    fn intervals_split_at_a_reset_and_recover_known_weights() {
+        let mut rng = Lcg(9);
+        let mut readings = Vec::new();
+        let mut requests = Vec::new();
+        let (mut at, mut pct, mut resets) = (1000i64, 0.0f64, 1_000_000i64);
+        readings.push(reading(at, pct, "allowed", resets));
+        for step in 0..120 {
+            if step % 40 == 39 {
+                at += 10;
+                resets += 1_000_000;
+                pct = 0.0;
+                readings.push(reading(at, 0.0, crate::db::RESET_STATUS, resets));
+            }
+            at += 1000;
+            let volume = 1.0 + rng.next() * 100_000.0;
+            let m = mix(volume * rng.next(), volume * rng.next() * 0.3, volume * rng.next() * 8.0, volume * rng.next() * 0.05);
+            pct += UnitWeights::default().units(&m) / 1_000_000.0 * 100.0;
+            requests.push(RequestUse { completed_ms: at - 1, mix: m });
+            readings.push(reading(at, pct, "allowed", resets));
+        }
+        let intervals = build_intervals(&readings, &requests);
+        assert!(intervals.len() >= 117);
+        let result = fit(&intervals, FitOptions::default());
+        let w = result.weights.expect("weights");
+        assert!((w.cache_write - 1.25).abs() < 1e-6, "{w:?}");
+        assert!((w.cache_read - 0.1).abs() < 1e-6, "{w:?}");
+        assert!((w.output - 5.0).abs() < 1e-6, "{w:?}");
+        assert!((result.capacity_units.unwrap() - 1_000_000.0).abs() < 1.0);
     }
 
     #[test]

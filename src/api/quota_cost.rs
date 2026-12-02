@@ -29,6 +29,8 @@ pub struct CostLine {
     pub row: QuotaCostRow,
     pub cost_usd_per_pct: Option<f64>,
     pub units_per_pct: Option<f64>,
+    pub window_readings: usize,
+    pub na_reason: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -76,6 +78,36 @@ pub fn to_csv(rows: &[CostLine]) -> String {
     out
 }
 
+const MIN_READINGS: usize = 2;
+
+fn finish(mut row: QuotaCostRow, window_pct: f64, readings: usize, window: &str) -> CostLine {
+    row.window_pct = window_pct;
+    let na_reason = if readings < MIN_READINGS {
+        Some(format!("only {readings} {window} readings in range, at least {MIN_READINGS} are needed"))
+    } else if window_pct <= 0.0 {
+        Some(format!("the {window} meter did not move in range"))
+    } else {
+        None
+    };
+    CostLine { cost_usd_per_pct: row.cost_usd_per_pct(), units_per_pct: row.units_per_pct(), window_readings: readings, na_reason, row }
+}
+
+pub fn apportion(rows: Vec<QuotaCostRow>, history: &std::collections::HashMap<String, Vec<crate::db::QuotaReading>>, window: &str) -> Vec<CostLine> {
+    let mut units: std::collections::HashMap<String, f64> = std::collections::HashMap::new();
+    for r in &rows {
+        *units.entry(r.provider.clone()).or_default() += r.quota_units;
+    }
+    rows.into_iter()
+        .map(|row| {
+            let readings = history.get(&row.provider).map(Vec::as_slice).unwrap_or(&[]);
+            let consumed = if readings.len() < MIN_READINGS { 0.0 } else { crate::quota_fit::consumed_pct(readings) };
+            let total = units.get(&row.provider).copied().unwrap_or(0.0);
+            let share = if total > 0.0 { row.quota_units / total } else { 0.0 };
+            finish(row, consumed * share, readings.len(), window)
+        })
+        .collect()
+}
+
 pub async fn quota_costs(
     State(state): State<Arc<AppState>>,
     user: UserExtractor,
@@ -88,11 +120,15 @@ pub async fn quota_costs(
     let visible: std::collections::HashSet<String> =
         scope.providers(&state).await?.into_iter().map(|p| p.name).collect();
     let rows = state.db.quota_cost_rows(since_ms, &window).await.map_err(internal)?;
-    let rows: Vec<CostLine> = rows
-        .into_iter()
-        .filter(|r| visible.contains(&r.provider))
-        .map(|row| CostLine { cost_usd_per_pct: row.cost_usd_per_pct(), units_per_pct: row.units_per_pct(), row })
-        .collect();
+    let rows: Vec<QuotaCostRow> = rows.into_iter().filter(|r| visible.contains(&r.provider)).collect();
+    let mut history = std::collections::HashMap::new();
+    for r in &rows {
+        if !history.contains_key(&r.provider) {
+            let readings = state.db.quota_readings(&r.provider, &window, since_ms).await.map_err(internal)?;
+            history.insert(r.provider.clone(), readings);
+        }
+    }
+    let rows = apportion(rows, &history, &window);
     match query.format.as_deref() {
         None | Some("json") => Ok(Json(CostReport { window, days, rows }).into_response()),
         Some("csv") => Ok(([(header::CONTENT_TYPE, "text/csv; charset=utf-8")], to_csv(&rows)).into_response()),
@@ -163,7 +199,43 @@ mod tests {
             window_pct: pct,
             metered_requests: 2,
         };
-        CostLine { cost_usd_per_pct: row.cost_usd_per_pct(), units_per_pct: row.units_per_pct(), row }
+        finish(row, pct, 2, "7d")
+    }
+
+    #[test]
+    fn window_used_sums_across_resets_and_shares_by_units_and_flags_thin_history() {
+        let reading = |at: i64, pct: f64, status: &str, resets: i64| crate::db::QuotaReading {
+            provider: "P".into(),
+            window: "5h".into(),
+            sampled_at_ms: at,
+            used_pct: pct,
+            remaining: None,
+            limit_units: None,
+            resets_at_ms: Some(resets),
+            status: status.into(),
+        };
+        let history = std::collections::HashMap::from([(
+            "P".to_string(),
+            vec![
+                reading(1, 10.0, "allowed", 100),
+                reading(2, 60.0, "allowed", 100),
+                reading(100, 0.0, crate::db::RESET_STATUS, 200),
+                reading(101, 20.5, "allowed", 200),
+                reading(200, 0.0, crate::db::RESET_STATUS, 300),
+                reading(201, 9.0, "allowed", 300),
+            ],
+        )]);
+        let mut a = line("P", "a", 0.0).row;
+        let mut b = line("P", "b", 0.0).row;
+        let lonely = line("Q", "a", 0.0).row;
+        a.quota_units = 300.0;
+        b.quota_units = 100.0;
+        let out = apportion(vec![a, b, lonely], &history, "5h");
+        assert!((out[0].row.window_pct - 79.5 * 0.75).abs() < 1e-9);
+        assert!((out[1].row.window_pct - 79.5 * 0.25).abs() < 1e-9);
+        assert!(out[0].na_reason.is_none());
+        assert_eq!(out[2].row.window_pct, 0.0);
+        assert!(out[2].na_reason.as_deref().unwrap().contains("only 0 5h readings"));
     }
 
     #[test]
@@ -221,6 +293,19 @@ mod tests {
                 })
                 .await
                 .unwrap();
+        }
+        for (at, pct) in [(now - 2000, 1.0), (now - 1000, 1.25)] {
+            let reading = crate::db::QuotaReading {
+                provider: name.clone(),
+                window: "7d".into(),
+                sampled_at_ms: at,
+                used_pct: pct,
+                remaining: None,
+                limit_units: None,
+                resets_at_ms: Some(now + 100_000),
+                status: "allowed".into(),
+            };
+            t.state.db.record_quota_reading(&reading).await.unwrap();
         }
         let (status, body) = t.get(&t.alice, "/api/quota-costs?window=7d&days=1").await;
         assert_eq!(status, 200, "{body}");
