@@ -542,6 +542,10 @@ impl Provider for AnthropicOAuthProvider {
         }
     }
 
+    fn cached_quota(&self) -> Option<Vec<QuotaSnapshot>> {
+        self.quota.read().ok().filter(|g| !g.is_empty()).map(|g| g.clone())
+    }
+
     async fn fetch_quota(&self) -> Option<Vec<QuotaSnapshot>> {
         let cached = || {
             self.quota

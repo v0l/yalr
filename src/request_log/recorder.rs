@@ -86,6 +86,24 @@ pub fn build(inbound: Inbound, trace: &Trace, outcome: Outcome, started_at_ms: i
             outcome.cache_write_tokens.unwrap_or(0),
         )
     });
+    let mark = trace.quota_mark();
+    let provider_name = trace.provider();
+    let usage = outcome.prompt_tokens.map(|prompt| crate::payments::biller::TokenUsage {
+        prompt_tokens: prompt,
+        completion_tokens: outcome.completion_tokens.unwrap_or(0),
+        cached_tokens: outcome.cached_tokens.unwrap_or(0),
+        cache_write_tokens: outcome.cache_write_tokens.unwrap_or(0),
+    });
+    let total_ms = trace.elapsed_ms();
+    let quota_units = usage.as_ref().map(|u| {
+        let weights = crate::quota_units::weights_for(provider_name.as_deref().unwrap_or_default());
+        weights.units(&crate::quota_units::TokenMix::from_usage(u, total_ms))
+    });
+    let cost_usd_micro = usage.as_ref().and_then(|u| {
+        let models = [trace.upstream_model(), Some(inbound.model.clone())];
+        let names: Vec<&str> = models.iter().flatten().map(String::as_str).collect();
+        crate::list_price::cost_usd(&names, u, None).map(crate::list_price::to_micro)
+    });
     Record {
         request_id: inbound.request_id.clone(),
         started_at_ms,
@@ -131,6 +149,11 @@ pub fn build(inbound: Inbound, trace: &Trace, outcome: Outcome, started_at_ms: i
         response_bytes: outcome.response.len() as i64,
         cost_msat: outcome.cost_msat,
         failover_note: trace.failover().map(|n| failover_text(n.expected_cached)),
+        quota_units,
+        cost_usd_micro,
+        quota_pct_at_start: mark.pct_at_start,
+        quota_pct_at_end: mark.pct_at_end,
+        quota_window: mark.window,
         client_request_packed: pack(&inbound.body),
         upstream_request_packed: upstream.request_body.as_deref().and_then(pack),
         response_packed: if outcome.response.is_empty() { None } else { pack(&outcome.response) },
@@ -357,6 +380,35 @@ mod tests {
         trace.first_text();
         trace.end_attempt(None);
         trace
+    }
+
+    #[test]
+    fn build_fills_quota_units_cost_and_quota_readings() {
+        let trace = traced(upstream_body(serde_json::json!([{"role":"user","content":"a"}])));
+        trace.mark_quota_start(Some("7d".into()), Some(10.0));
+        trace.mark_quota_end(Some(10.5));
+        trace.set_upstream_model("claude-sonnet-4-5");
+        let outcome = Outcome {
+            status: "ok".into(),
+            prompt_tokens: Some(1000),
+            completion_tokens: Some(10),
+            cached_tokens: Some(800),
+            cache_write_tokens: Some(100),
+            ..Default::default()
+        };
+        let record = build(inbound("quota-1"), &trace, outcome, 5);
+        assert_eq!(record.quota_units, Some(100.0 + 125.0 + 80.0 + 50.0));
+        assert_eq!(record.quota_window.as_deref(), Some("7d"));
+        assert_eq!((record.quota_pct_at_start, record.quota_pct_at_end), (Some(10.0), Some(10.5)));
+        let expected = crate::list_price::to_micro((100.0 * 3.0 + 800.0 * 0.3 + 100.0 * 3.75 + 10.0 * 15.0) / 1_000_000.0);
+        assert_eq!(record.cost_usd_micro, Some(expected));
+    }
+
+    #[test]
+    fn build_without_usage_leaves_the_new_columns_empty() {
+        let trace = traced(upstream_body(serde_json::json!([])));
+        let record = build(inbound("quota-2"), &trace, Outcome { status: "error".into(), ..Default::default() }, 5);
+        assert_eq!((record.quota_units, record.cost_usd_micro, record.quota_window), (None, None, None));
     }
 
     #[test]

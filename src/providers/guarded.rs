@@ -224,6 +224,10 @@ impl Provider for GuardedProvider {
     fn reports_modalities(&self) -> bool {
         self.inner.reports_modalities()
     }
+
+    fn cached_quota(&self) -> Option<Vec<crate::providers::provider_trait::QuotaSnapshot>> {
+        self.inner.cached_quota()
+    }
 }
 
 #[cfg(test)]

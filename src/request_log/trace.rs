@@ -43,8 +43,16 @@ pub struct FailoverNote {
     pub reason: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct QuotaMark {
+    pub window: Option<String>,
+    pub pct_at_start: Option<f64>,
+    pub pct_at_end: Option<f64>,
+}
+
 #[derive(Debug, Default)]
 struct Inner {
+    quota: QuotaMark,
     failover: Option<FailoverNote>,
     usage: Option<Usage>,
     serving: Option<crate::serving::ServingReport>,
@@ -87,7 +95,23 @@ impl Trace {
         self.with(|inner| {
             inner.provider = Some(provider.to_string());
             inner.upstream = Upstream::default();
+            inner.quota = QuotaMark::default();
         });
+    }
+
+    pub fn mark_quota_start(&self, window: Option<String>, pct: Option<f64>) {
+        self.with(|inner| {
+            inner.quota.window = window;
+            inner.quota.pct_at_start = pct;
+        });
+    }
+
+    pub fn mark_quota_end(&self, pct: Option<f64>) {
+        self.with(|inner| inner.quota.pct_at_end = pct);
+    }
+
+    pub fn quota_mark(&self) -> QuotaMark {
+        self.with(|inner| inner.quota.clone()).unwrap_or_default()
     }
 
     pub fn set_route(&self, route: &str) {

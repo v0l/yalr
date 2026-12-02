@@ -27,6 +27,7 @@ mod quota_history;
 mod request_log;
 mod routing;
 mod routing_preferences;
+mod unit_weights;
 pub mod testing;
 mod types;
 mod usage;

@@ -853,6 +853,7 @@ impl Router {
                 trace.begin_attempt(&provider_name);
                 trace.set_route(&route);
                 trace.set_upstream_model(&resolved_model);
+                crate::quota_units::mark_start(trace, &*provider);
             }
             let result = provider.chat_completions(&actual_request).await;
             let total_latency = start.elapsed();
@@ -862,6 +863,7 @@ impl Router {
                     guard.decrement();
                     rounds.served(&provider_name);
                     if let Some(trace) = actual_request.trace() {
+                        crate::quota_units::mark_end(trace, &*provider);
                         trace.end_attempt(None);
                         if let Some(note) = failover_note(&self.metrics_store, previous.as_ref(), &provider_name, &hashes, &failed).await {
                             trace.set_failover(note);
@@ -1131,6 +1133,7 @@ impl Router {
                     trace.begin_attempt(&provider_name);
                 trace.set_route(&route);
                 trace.set_upstream_model(&resolved_model);
+                crate::quota_units::mark_start(trace, &*provider);
                 }
                 match provider.chat_completions_stream(&actual_request) {
                     Ok(provider_stream) => {
@@ -1448,6 +1451,7 @@ impl Router {
                                     cached_tokens,
                                     cache_write_tokens,
                                 });
+                                crate::quota_units::mark_end(trace, &*provider);
                                 trace.end_attempt(None);
                             }
                             guard.decrement();

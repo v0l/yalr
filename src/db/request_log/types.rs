@@ -46,6 +46,11 @@ pub struct Record {
     pub response_bytes: i64,
     pub cost_msat: Option<i64>,
     pub failover_note: Option<String>,
+    pub quota_units: Option<f64>,
+    pub cost_usd_micro: Option<i64>,
+    pub quota_pct_at_start: Option<f64>,
+    pub quota_pct_at_end: Option<f64>,
+    pub quota_window: Option<String>,
     pub client_request_packed: Option<Vec<u8>>,
     pub upstream_request_packed: Option<Vec<u8>>,
     pub response_packed: Option<Vec<u8>>,
@@ -150,6 +155,11 @@ pub struct Detail {
     pub response_bytes: Option<i64>,
     pub cost_msat: Option<i64>,
     pub failover_note: Option<String>,
+    pub quota_units: Option<f64>,
+    pub cost_usd_micro: Option<i64>,
+    pub quota_pct_at_start: Option<f64>,
+    pub quota_pct_at_end: Option<f64>,
+    pub quota_window: Option<String>,
 }
 
 #[derive(Debug, sqlx::FromRow)]

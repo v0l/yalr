@@ -73,6 +73,9 @@ impl Router {
         let model_records = self.db.list_models().await?;
         let mp_records = self.db.list_model_providers().await?;
         let db_ms = started.elapsed().as_millis();
+        if let Ok(weights) = self.db.unit_weights_by_provider_name().await {
+            crate::quota_units::set_provider_weights(weights);
+        }
 
         let built_at = Instant::now();
         self.set_provider_access(&records);

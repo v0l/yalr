@@ -40,6 +40,21 @@ async fn insert_batch_writes_every_record_in_one_transaction() {
 }
 
 #[tokio::test]
+async fn quota_columns_round_trip_through_the_log() {
+    let db = Database::test().await;
+    let mut r = record("q1", 1_000, false);
+    r.quota_units = Some(12.5);
+    r.cost_usd_micro = Some(321);
+    r.quota_pct_at_start = Some(1.5);
+    r.quota_pct_at_end = Some(1.75);
+    r.quota_window = Some("7d".into());
+    let id = db.insert_request_log(r).await.unwrap();
+    let d = db.request_log_detail(id).await.unwrap().unwrap();
+    assert_eq!((d.quota_units, d.cost_usd_micro), (Some(12.5), Some(321)));
+    assert_eq!((d.quota_pct_at_start, d.quota_pct_at_end, d.quota_window.as_deref()), (Some(1.5), Some(1.75), Some("7d")));
+}
+
+#[tokio::test]
 async fn insert_then_list_detail_and_bodies_round_trip() {
     let db = Database::test().await;
     let id = db.insert_request_log(record("r1", 1_000, true)).await.unwrap();

@@ -5,6 +5,7 @@ pub mod crypto;
 pub mod db;
 pub mod discovery;
 pub mod list_price;
+pub mod quota_units;
 pub mod quota_report;
 pub mod metrics;
 pub mod metrics_agg;

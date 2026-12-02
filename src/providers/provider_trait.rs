@@ -268,6 +268,10 @@ pub trait Provider: Send + Sync {
     async fn fetch_quota(&self) -> Option<Vec<QuotaSnapshot>> {
         None
     }
+
+    fn cached_quota(&self) -> Option<Vec<QuotaSnapshot>> {
+        None
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
