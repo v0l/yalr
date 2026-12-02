@@ -4,6 +4,7 @@ pub mod audio;
 pub mod body_limit;
 pub mod retry_after;
 pub mod chat;
+mod chat_settle;
 #[cfg(test)]
 mod chat_stream_tests;
 #[cfg(test)]

@@ -1,4 +1,5 @@
 use crate::state::AppState;
+use crate::api::chat_settle::ChatSettle;
 use crate::db::ModelAccess;
 use crate::providers::ChatRequest;
 use axum::{
@@ -124,7 +125,7 @@ async fn check_model_access(
 
 // ──────────────────────────────────────────────────────────
 
-fn billed_usage(
+pub(super) fn billed_usage(
     request: &ChatRequest,
     prompt_tokens: u32,
     completion_tokens: u32,
@@ -210,20 +211,29 @@ pub async fn chat_completions_handler(
         api_key_name: authenticated_user.api_key.as_ref().map(|k| k.name.clone()),
     };
 
+    let mut settle = ChatSettle::new(
+        state.clone(),
+        request.clone(),
+        authenticated_user.api_key.as_ref().map(|k| k.id),
+        billing_guard.map(Arc::new),
+        log.take(),
+        true,
+    );
+
     match state.config.router.chat_completions(&request, Some(metrics_user)).await {
         Ok(response) => {
             let billed_msat = match &response.usage {
                 Some(usage) => {
-                    let billed = billed_usage(&request, usage.prompt_tokens, usage.completion_tokens, usage.prompt_tokens_details.as_ref().and_then(|d| d.cached_tokens));
-                    let billed_msat = match &billing_guard {
-                        Some(guard) => guard.finalize_failover(billed, request.trace().and_then(|t| t.provider()).as_deref(), request.trace().and_then(|t| t.failover()).as_ref()).await,
-                        None => 0,
-                    };
-                    crate::usage::record(&state, authenticated_user.api_key.as_ref().map(|k| k.id), &request.model, billed, billed_msat, request.trace().and_then(|t| t.serving()).and_then(|s| s.cost_usd).unwrap_or(0.0)).await;
-                    billed_msat
+                    settle.set_usage(
+                        usage.prompt_tokens,
+                        usage.completion_tokens,
+                        usage.prompt_tokens_details.as_ref().and_then(|d| d.cached_tokens),
+                    );
+                    settle.bill().await
                 }
                 None => 0,
             };
+            log = settle.release();
             if let Some(mut pending) = log.take() {
                 if let Some(usage) = response.usage.as_ref() {
                     pending.observe_usage(usage, None);
@@ -260,7 +270,7 @@ pub async fn chat_completions_handler(
             Ok(http)
         },
         Err(e) => {
-            if let Some(pending) = log.take() {
+            if let Some(pending) = settle.release() {
                 pending.complete("error", Some(e.to_string()));
             }
             tracing::error!(
@@ -366,25 +376,23 @@ pub async fn chat_completions_stream(
     let stream: std::pin::Pin<Box<dyn Stream<Item = Result<Event, Infallible>> + Send + 'static>> =
         match state.config.router.chat_completions_stream(&request, Some(metrics_user)).await {
             Ok(stream) => {
-                let billing_guard = billing_guard.clone();
-                let mut log = log;
+                let mut settle = ChatSettle::new(
+                    state.clone(),
+                    request.clone(),
+                    api_key_id,
+                    billing_guard.clone(),
+                    log,
+                    false,
+                );
                 let converted_stream = async_stream::stream! {
                     use futures::StreamExt;
                     let mut stream = stream;
                     let mut stream_error: Option<String> = None;
                     let mut chunk_count = 0u32;
-                    let mut prompt_tokens = 0u32;
-                    let mut completion_tokens = 0u32;
                     while let Some(result) = stream.next().await {
                         match result {
                             Ok(chunk) => {
-                                if let Some(pending) = log.as_mut() {
-                                    pending.observe(&chunk);
-                                }
-                                if let Some(ref usage) = chunk.usage {
-                                    prompt_tokens = usage.prompt_tokens;
-                                    completion_tokens = usage.completion_tokens;
-                                }
+                                settle.observe(&chunk);
                                 chunk_count += 1;
                                 let mut value = serde_json::to_value(&chunk).unwrap_or_default();
                                 if chunk.usage.is_some() {
@@ -413,6 +421,7 @@ pub async fn chat_completions_stream(
                             }
                         }
                     }
+                    let (prompt_tokens, completion_tokens) = settle.tokens();
                     if chunk_count > 0 {
                         tracing::info!(
                             model = %model,
@@ -422,22 +431,7 @@ pub async fn chat_completions_stream(
                             "Streaming request completed"
                         );
                     }
-                    let billed = billed_usage(&request, prompt_tokens, completion_tokens, None);
-                    let nothing_served = chunk_count == 0;
-                    let billed_msat = match billing_guard.as_ref() {
-                        Some(guard) if guard.is_active() && !nothing_served => guard.finalize_failover(billed, request.trace().and_then(|t| t.provider()).as_deref(), request.trace().and_then(|t| t.failover()).as_ref()).await,
-                        _ => 0,
-                    };
-                    if prompt_tokens + completion_tokens > 0 {
-                        crate::usage::record(&state, api_key_id, &model, billed, billed_msat, request.trace().and_then(|t| t.serving()).and_then(|s| s.cost_usd).unwrap_or(0.0)).await;
-                    }
-                    if let Some(mut pending) = log.take() {
-                        pending.set_cost(billed_msat);
-                        match stream_error.take() {
-                            Some(error) => pending.complete("error", Some(error)),
-                            None => pending.complete("ok", None),
-                        }
-                    }
+                    settle.finish(stream_error.take()).await;
                 };
                 Box::pin(converted_stream)
             }
