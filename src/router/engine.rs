@@ -1551,7 +1551,7 @@ impl Router {
         Ok(Box::pin(stream))
     }
 
-    fn transform_request(request: &CreateResponse, provider_name: &str) -> CreateResponse {
+    pub(crate) fn transform_request(request: &CreateResponse, provider_name: &str) -> CreateResponse {
         let mut transformed = request.clone();
         
         // Only transform developer role for providers that don't support it

@@ -89,10 +89,17 @@ struct CachedDetails {
 #[derive(Deserialize)]
 struct WithUsage {
     usage: Option<ReportedUsage>,
+    response: Option<NestedUsage>,
+}
+
+#[derive(Deserialize)]
+struct NestedUsage {
+    usage: Option<ReportedUsage>,
 }
 
 pub fn usage_in_json(body: &[u8]) -> Option<TokenUsage> {
-    let usage = serde_json::from_slice::<WithUsage>(body).ok()?.usage?;
+    let parsed = serde_json::from_slice::<WithUsage>(body).ok()?;
+    let usage = parsed.usage.or_else(|| parsed.response.and_then(|r| r.usage))?;
     Some(TokenUsage {
         prompt_tokens: usage.input_tokens,
         completion_tokens: usage.output_tokens,

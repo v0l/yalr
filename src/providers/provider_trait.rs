@@ -114,6 +114,11 @@ pub struct ListedModalities {
     pub output_modalities: Vec<String>,
 }
 
+pub struct ResponsesStream {
+    pub content_type: String,
+    pub stream: BoxStream<'static, Result<bytes::Bytes, ProviderError>>,
+}
+
 #[async_trait]
 pub trait Provider: Send + Sync {
     fn name(&self) -> &str;
@@ -153,6 +158,17 @@ pub trait Provider: Send + Sync {
     ) -> Result<ApiResponse, ProviderError> {
         let _ = body_defaults;
         self.responses(request).await
+    }
+
+    async fn responses_stream(
+        &self,
+        request: &CreateResponse,
+        body_defaults: &serde_json::Map<String, serde_json::Value>,
+    ) -> Result<ResponsesStream, ProviderError> {
+        let _ = (request, body_defaults);
+        Err(ProviderError::Unsupported(
+            "This provider does not support streaming the Responses API".to_string(),
+        ))
     }
 
     /// Speech-to-text. Returns an error for providers with no audio support.

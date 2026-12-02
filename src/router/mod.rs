@@ -6,6 +6,7 @@ pub mod detector;
 pub mod engine;
 mod failover;
 mod failover_note;
+mod responses_stream;
 mod input_filter;
 pub mod image;
 pub mod model_info;
