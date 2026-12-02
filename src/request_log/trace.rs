@@ -1,4 +1,5 @@
 use crate::providers::attribution::FailureAttribution;
+use crate::router::selection::{Selection, Skipped};
 use serde::Serialize;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -61,6 +62,7 @@ struct Inner {
     upstream_model: Option<String>,
     upstream: Upstream,
     attempts: Vec<Attempt>,
+    selection: Option<Selection>,
 }
 
 #[derive(Debug, Clone)]
@@ -112,6 +114,34 @@ impl Trace {
 
     pub fn quota_mark(&self) -> QuotaMark {
         self.with(|inner| inner.quota.clone()).unwrap_or_default()
+    }
+
+    pub fn set_selection(&self, selection: Option<&Selection>) {
+        self.with(|inner| {
+            let Some(selection) = selection else { return };
+            let carried = inner.selection.take().map(|s| s.skipped).unwrap_or_default();
+            let mut next = selection.clone();
+            for skipped in carried {
+                if !next.skipped.contains(&skipped) {
+                    next.skipped.push(skipped);
+                }
+            }
+            inner.selection = Some(next);
+        });
+    }
+
+    pub fn note_skipped(&self, provider: &str, reason: &str) {
+        self.with(|inner| {
+            let selection = inner.selection.get_or_insert_with(Selection::default);
+            let skipped = Skipped::new(provider, reason);
+            if !selection.skipped.contains(&skipped) {
+                selection.skipped.push(skipped);
+            }
+        });
+    }
+
+    pub fn selection(&self) -> Option<Selection> {
+        self.with(|inner| inner.selection.clone()).flatten()
     }
 
     pub fn set_route(&self, route: &str) {

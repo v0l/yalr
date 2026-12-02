@@ -264,6 +264,22 @@ export default function RequestLogDetail() {
         </Panel>
       </div>
 
+      {detail.selection_parsed && (
+        <Panel title="Why this provider">
+          <Field name="Strategy">{detail.selection_parsed.strategy.replace('_', ' ')}</Field>
+          <Field name="Preference">
+            {detail.selection_parsed.preference
+              ? `${detail.selection_parsed.preference.value} (${detail.selection_parsed.preference.source})`
+              : null}
+          </Field>
+          <Field name="Sticky pin">{detail.selection_parsed.pinned ? 'yes, session pinned here' : 'no'}</Field>
+          <Field name="Position">{detail.selection_parsed.position + 1}</Field>
+          {(detail.selection_parsed.skipped ?? []).map(s => (
+            <Field key={s.provider} name={`Skipped ${s.provider}`}>{s.reason}</Field>
+          ))}
+        </Panel>
+      )}
+
       {(detail.attempt_log_parsed?.length ?? 0) > 1 && (
         <Panel title="Attempts">
           <div className="overflow-x-auto"><table className="w-full whitespace-nowrap">

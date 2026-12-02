@@ -5,6 +5,7 @@ use crate::router::errors::{keep_useful, FailureLog};
 use crate::router::failover_note::{failover_note, response_hashes, turn_hashes, FailedAttempt};
 use crate::router::transient::{RetryRounds, TransientRetry};
 use crate::router::input_filter;
+use crate::router::selection::{PreferenceUsed, Selection, Skipped};
 use crate::router::sticky::{SessionKey, StickySessions};
 use crate::router::strategies::ProviderEntry;
 use crate::{ChatCompletionRequest, ChatCompletionResponse, ProviderError};
@@ -70,6 +71,13 @@ enum StrategyKind {
 }
 
 impl StrategyKind {
+    fn as_str(&self) -> &'static str {
+        match self {
+            StrategyKind::RoundRobin => "round_robin",
+            StrategyKind::Priority => "priority",
+        }
+    }
+
     fn from_str(s: &str) -> Self {
         match s.to_ascii_lowercase().as_str() {
             "priority" | "priority_first" | "fallback" => StrategyKind::Priority,
@@ -191,11 +199,12 @@ pub(crate) struct Candidate {
     pub(crate) model: String,
     pub(crate) route: String,
     pub(crate) extra_body: crate::db::ExtraBody,
+    pub(crate) selection: Option<Selection>,
 }
 
 impl Candidate {
     pub(crate) fn untracked(provider: Arc<dyn Provider>, model: String, extra_body: crate::db::ExtraBody) -> Self {
-        Self { provider, model, route: String::new(), extra_body }
+        Self { provider, model, route: String::new(), extra_body, selection: None }
     }
 
     #[cfg(test)]
@@ -208,6 +217,20 @@ struct Ranked {
     tier: Tier,
     retry_ms: u64,
     candidates: Vec<Candidate>,
+    skipped: Vec<Skipped>,
+}
+
+fn skipped_of(group: &[Candidate], reason: &str) -> Vec<Skipped> {
+    group.iter().map(|c| Skipped::new(c.provider.name(), reason)).collect()
+}
+
+fn stamp(candidates: &mut [Candidate], base: Selection, pin: Option<&str>) {
+    for (position, candidate) in candidates.iter_mut().enumerate() {
+        let mut selection = base.clone();
+        selection.position = position;
+        selection.pinned = position == 0 && pin == Some(candidate.provider.name());
+        candidate.selection = Some(selection);
+    }
 }
 
 fn session_key(user: Option<&MetricsUser>, model: &str, session: Option<&str>) -> Option<SessionKey> {
@@ -598,9 +621,17 @@ impl Router {
         let ranked = self.rank_table(&tables, model, model, "", 1).await?;
         let mut candidates = ranked.candidates;
         candidates.retain(|c| self.may_serve(c.provider.slug()));
+        let mut pin = None;
         if table.strategy == StrategyKind::RoundRobin {
+            pin = session.and_then(|k| self.sticky.provider_for(k));
             self.sticky.move_pinned_first(session, &mut candidates, |c| c.provider.name());
         }
+        let base = Selection {
+            strategy: table.strategy.as_str().to_string(),
+            skipped: ranked.skipped,
+            ..Default::default()
+        };
+        stamp(&mut candidates, base, pin.as_deref());
         Ok(candidates)
     }
 
@@ -616,7 +647,7 @@ impl Router {
             if depth > crate::db::MAX_NESTING_DEPTH {
                 return Err(RouterError::NestingTooDeep(config.to_string()));
             }
-            let empty = Ranked { tier: Tier::Unavailable, retry_ms: 0, candidates: vec![] };
+            let empty = Ranked { tier: Tier::Unavailable, retry_ms: 0, candidates: vec![], skipped: vec![] };
             let Some(table) = tables.get(config) else {
                 return Ok(empty);
             };
@@ -641,6 +672,7 @@ impl Router {
             let mut degraded: Vec<Candidate> = Vec::new();
             let mut cooling: Vec<(u64, Vec<Candidate>)> = Vec::new();
             let mut unavailable: Vec<Candidate> = Vec::new();
+            let mut inherited: Vec<Skipped> = Vec::new();
 
             for (order_idx, slot) in ordered.iter().enumerate() {
                 let (tier, retry_ms, weight, candidates) = match *slot {
@@ -673,6 +705,7 @@ impl Router {
                             model: entry.model_override.clone().unwrap_or_else(|| model.to_string()),
                             route: format!("{route} > {provider_name}"),
                             extra_body: entry.extra_body.clone(),
+                            selection: None,
                         };
                         (tier, rh.retry_in.as_millis() as u64, entry.weight, vec![candidate])
                     }
@@ -683,6 +716,7 @@ impl Router {
                         if ranked.candidates.is_empty() {
                             continue;
                         }
+                        inherited.append(&mut ranked.skipped);
                         for candidate in &mut ranked.candidates {
                             crate::db::merge_extra_body(&mut candidate.extra_body, &child.extra_body);
                         }
@@ -716,9 +750,19 @@ impl Router {
                         .then_with(|| runs_out(&a.1).cmp(&runs_out(&b.1)))
                 });
             }
+            let cooling_skips = |cooling: &[(u64, Vec<Candidate>)]| -> Vec<Skipped> {
+                cooling
+                    .iter()
+                    .flat_map(|(ms, group)| skipped_of(group, &format!("cooling, retry in {}s", ms.div_ceil(1000))))
+                    .collect()
+            };
             if !healthy.is_empty() {
+                let mut skipped = inherited;
+                skipped.extend(skipped_of(&degraded, "degraded"));
+                skipped.extend(cooling_skips(&cooling));
+                skipped.extend(skipped_of(&unavailable, "unavailable"));
                 let candidates = healthy.into_iter().flat_map(|(_, c)| c).collect();
-                return Ok(Ranked { tier: Tier::Healthy, retry_ms: 0, candidates });
+                return Ok(Ranked { tier: Tier::Healthy, retry_ms: 0, candidates, skipped });
             }
             if !degraded.is_empty() {
                 tracing::warn!(
@@ -726,7 +770,10 @@ impl Router {
                     degraded_count = degraded.len(),
                     "No healthy providers, falling back to degraded providers"
                 );
-                return Ok(Ranked { tier: Tier::Degraded, retry_ms: 0, candidates: degraded });
+                let mut skipped = inherited;
+                skipped.extend(cooling_skips(&cooling));
+                skipped.extend(skipped_of(&unavailable, "unavailable"));
+                return Ok(Ranked { tier: Tier::Degraded, retry_ms: 0, candidates: degraded, skipped });
             }
             if !cooling.is_empty() {
                 cooling.sort_by_key(|(remaining_ms, _)| *remaining_ms);
@@ -737,15 +784,17 @@ impl Router {
                     soonest_retry_ms = soonest,
                     "No available providers, falling back to rate-limited providers"
                 );
+                let mut skipped = inherited;
+                skipped.extend(skipped_of(&unavailable, "unavailable"));
                 let candidates = cooling.into_iter().flat_map(|(_, c)| c).collect();
-                return Ok(Ranked { tier: Tier::Cooling, retry_ms: soonest, candidates });
+                return Ok(Ranked { tier: Tier::Cooling, retry_ms: soonest, candidates, skipped });
             }
             tracing::warn!(
                 model = %model,
                 fallback_count = unavailable.len(),
                 "No available providers, falling back to unavailable providers"
             );
-            Ok(Ranked { tier: Tier::Unavailable, retry_ms: 0, candidates: unavailable })
+            Ok(Ranked { tier: Tier::Unavailable, retry_ms: 0, candidates: unavailable, skipped: inherited })
         })
     }
 
@@ -817,13 +866,16 @@ impl Router {
         let mut attempt: u32 = 0;
         for candidate in candidates {
             let retained = candidate.clone();
-            let Candidate { provider, model: resolved_model, route, extra_body } = candidate;
+            let Candidate { provider, model: resolved_model, route, extra_body, selection } = candidate;
             if attempt >= self.max_retries {
                 break;
             }
             if let Some(modality) =
                 input_filter::missing_input(&self.metrics_store, &provider, &resolved_model, &needed).await
             {
+                if let Some(trace) = request.trace() {
+                    trace.note_skipped(provider.name(), &format!("no {} input", modality.as_str()));
+                }
                 last_error.get_or_insert(RouterError::ProviderError(input_filter::skipped_error(
                     provider.name(),
                     modality,
@@ -867,6 +919,7 @@ impl Router {
             if let Some(trace) = actual_request.trace() {
                 trace.begin_attempt(&provider_name);
                 trace.set_route(&route);
+                trace.set_selection(selection.as_ref());
                 trace.set_upstream_model(&resolved_model);
                 crate::quota_units::mark_start(trace, &*provider);
             }
@@ -1075,13 +1128,16 @@ impl Router {
             attempt = 0;
             for candidate in candidates {
                 let retained = candidate.clone();
-                let Candidate { provider, model: resolved_model, route, extra_body } = candidate;
+                let Candidate { provider, model: resolved_model, route, extra_body, selection } = candidate;
                 if attempt >= max_retries {
                     break;
                 }
                 if let Some(modality) =
                     input_filter::missing_input(&metrics_store, &provider, &resolved_model, &needed).await
                 {
+                    if let Some(trace) = request.trace() {
+                        trace.note_skipped(provider.name(), &format!("no {} input", modality.as_str()));
+                    }
                     last_error.get_or_insert(RouterError::ProviderError(input_filter::skipped_error(
                         provider.name(),
                         modality,
@@ -1147,6 +1203,7 @@ impl Router {
                 if let Some(trace) = actual_request.trace() {
                     trace.begin_attempt(&provider_name);
                 trace.set_route(&route);
+                trace.set_selection(selection.as_ref());
                 trace.set_upstream_model(&resolved_model);
                 crate::quota_units::mark_start(trace, &*provider);
                 }
@@ -1633,7 +1690,7 @@ impl Router {
         let mut attempt: u32 = 0;
         for candidate in candidates {
             let retained = candidate.clone();
-            let Candidate { provider, model: resolved_model, route, extra_body } = candidate;
+            let Candidate { provider, model: resolved_model, route, extra_body, selection } = candidate;
             if attempt >= self.max_retries {
                 break;
             }
@@ -1672,6 +1729,7 @@ impl Router {
             if let Some(trace) = trace {
                 trace.begin_attempt(&provider_name);
                 trace.set_route(&route);
+                trace.set_selection(selection.as_ref());
                 trace.set_upstream_model(&resolved_model);
             }
             let result = provider.responses_with_body(&actual_request, &extra_body).await;
@@ -1808,6 +1866,8 @@ mod tuning;
 mod prefer;
 #[cfg(test)]
 mod prefer_tests;
+#[cfg(test)]
+mod selection_tests;
 #[cfg(test)]
 mod full_name_tests;
 #[cfg(test)]

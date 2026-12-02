@@ -287,11 +287,23 @@ impl Router {
         tables.insert(key.clone(), RoutingTable::with_counter(entries, counter));
         let ranked = self.rank_table(&tables, &key, model, "", 1).await?;
         let mut candidates = ranked.candidates;
-        if ranked.tier == Tier::Healthy {
-            self.apply_preference(model, &members_by_name, viewer, requested, session, &mut candidates).await;
+        let mut base = Selection {
+            strategy: StrategyKind::RoundRobin.as_str().to_string(),
+            skipped: ranked.skipped,
+            ..Default::default()
+        };
+        let pin = if ranked.tier == Tier::Healthy {
+            let applied =
+                self.apply_preference(model, &members_by_name, viewer, requested, session, &mut candidates).await;
+            base.preference = Some(applied.preference);
+            base.skipped.extend(applied.at_capacity);
+            applied.pin
         } else {
+            let pin = session.and_then(|k| self.sticky.provider_for(k));
             self.sticky.move_pinned_first(session, &mut candidates, |c| c.provider.name());
-        }
+            pin
+        };
+        stamp(&mut candidates, base, pin.as_deref());
         Ok(candidates)
     }
 

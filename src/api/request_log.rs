@@ -61,6 +61,7 @@ pub struct DetailResponse {
     upstream_request_headers_parsed: serde_json::Value,
     upstream_response_headers_parsed: serde_json::Value,
     attempt_log_parsed: serde_json::Value,
+    selection_parsed: serde_json::Value,
     message_hashes_parsed: serde_json::Value,
     has_bodies: bool,
     previous_log_id: Option<i64>,
@@ -99,6 +100,7 @@ fn hide_upstream(detail: &mut Detail) {
     detail.upstream_response_headers = None;
     detail.attempt_log = None;
     detail.route = None;
+    detail.selection = None;
 }
 
 pub async fn detail(
@@ -121,6 +123,7 @@ pub async fn detail(
         upstream_request_headers_parsed: parse(&detail.upstream_request_headers),
         upstream_response_headers_parsed: parse(&detail.upstream_response_headers),
         attempt_log_parsed: parse(&detail.attempt_log),
+        selection_parsed: parse(&detail.selection),
         message_hashes_parsed: parse(&detail.message_hashes),
         has_bodies,
         previous_log_id,

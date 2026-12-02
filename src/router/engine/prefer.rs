@@ -107,14 +107,23 @@ impl Router {
         (per_model, prefs.default.as_deref().and_then(Preference::from_setting))
     }
 
-    pub(crate) async fn preference_for(
+    async fn preference_with_source(
         &self,
         viewer: Option<i64>,
         model: &str,
         requested: Option<Preference>,
-    ) -> Preference {
+    ) -> (Preference, &'static str) {
         let (per_model, default) = self.stored_preference(viewer, model).await;
-        resolve(requested, per_model, default)
+        let source = if requested.is_some() {
+            "request"
+        } else if per_model.is_some() {
+            "model"
+        } else if default.is_some() {
+            "user"
+        } else {
+            "default"
+        };
+        (resolve(requested, per_model, default), source)
     }
 
     pub(crate) async fn apply_preference(
@@ -125,8 +134,8 @@ impl Router {
         requested: Option<Preference>,
         session: Option<&SessionKey>,
         candidates: &mut Vec<Candidate>,
-    ) {
-        let preference = self.preference_for(viewer, model, requested).await;
+    ) -> Applied {
+        let (preference, source) = self.preference_with_source(viewer, model, requested).await;
         let (prices, speeds) = match preference {
             Preference::Balanced => (HashMap::new(), None),
             Preference::Cheapest => (self.pool_prices(model, ids).await, None),
@@ -156,11 +165,27 @@ impl Router {
             }
             stats.push(stat);
         }
-        let pinned = session
-            .and_then(|k| self.sticky.provider_for(k))
-            .and_then(|pin| candidates.iter().position(|c| c.provider.name() == pin));
+        let pin_name = session.and_then(|k| self.sticky.provider_for(k));
+        let pinned = pin_name.as_ref().and_then(|pin| candidates.iter().position(|c| c.provider.name() == pin));
         let order = reorder(preference, &stats, pinned);
+        let full: Vec<Skipped> = stats
+            .iter()
+            .zip(candidates.iter())
+            .filter(|(s, _)| s.at_capacity)
+            .map(|(_, c)| Skipped::new(c.provider.name(), "at max_concurrency"))
+            .collect();
         let mut slots: Vec<Option<Candidate>> = std::mem::take(candidates).into_iter().map(Some).collect();
         *candidates = order.into_iter().filter_map(|i| slots[i].take()).collect();
+        Applied {
+            preference: PreferenceUsed { value: preference.as_str().to_string(), source: source.to_string() },
+            pin: pin_name,
+            at_capacity: full,
+        }
     }
+}
+
+pub(crate) struct Applied {
+    pub(crate) preference: PreferenceUsed,
+    pub(crate) pin: Option<String>,
+    pub(crate) at_capacity: Vec<Skipped>,
 }

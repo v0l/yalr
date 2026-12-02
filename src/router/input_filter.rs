@@ -203,6 +203,23 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_modality_skip_is_noted_on_the_trace() {
+        let (text, _) = backend("text", Some(false), false);
+        let (vision, _) = backend("vision", Some(true), false);
+        let router = router(vec![text, vision]).await;
+        let trace = crate::request_log::Trace::new();
+        let request = image_request().with_trace(trace.clone());
+        for _ in 0..2 {
+            router.chat_completions(&request, None).await.unwrap();
+        }
+        let selection = trace.selection().unwrap();
+        assert!(selection
+            .skipped
+            .iter()
+            .any(|s| s.provider == "text" && s.reason == "no image input"));
+    }
+
+    #[tokio::test]
     async fn backend_that_cannot_report_is_tried() {
         let (unknown, calls) = backend("unknown", None, false);
         let router = router(vec![unknown]).await;

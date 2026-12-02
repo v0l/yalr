@@ -154,6 +154,7 @@ pub fn build(inbound: Inbound, trace: &Trace, outcome: Outcome, started_at_ms: i
         quota_pct_at_start: mark.pct_at_start,
         quota_pct_at_end: mark.pct_at_end,
         quota_window: mark.window,
+        selection: trace.selection().and_then(|s| serde_json::to_string(&s).ok()),
         client_request_packed: pack(&inbound.body),
         upstream_request_packed: upstream.request_body.as_deref().and_then(pack),
         response_packed: if outcome.response.is_empty() { None } else { pack(&outcome.response) },
