@@ -205,6 +205,17 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .layer(limited(INFERENCE_BODY_LIMIT_BYTES))
         .layer(auth());
 
+    let messages_routes = Router::new()
+        .route("/v1/messages", post(crate::api::anthropic::handler::messages))
+        .layer((
+            DefaultBodyLimit::max(INFERENCE_BODY_LIMIT_BYTES),
+            axum::middleware::from_fn_with_state(
+                INFERENCE_BODY_LIMIT_BYTES,
+                crate::api::anthropic::handler::too_large_json,
+            ),
+        ))
+        .layer(auth());
+
     let audio_routes = Router::new()
         .route("/v1/audio/transcriptions", post(crate::api::audio::transcriptions))
         .route("/v1/audio/translations", post(crate::api::audio::translations))
@@ -255,6 +266,7 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .route("/api/metrics/ws", get(ws::ws_metrics_handler))
         .merge(chat_completions_routes)
         .merge(responses_routes)
+        .merge(messages_routes)
         .merge(audio_routes)
         .merge(image_routes)
         .merge(decision_routes)

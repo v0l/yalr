@@ -382,6 +382,33 @@ When no routable provider can serve a request because of rate limits, the respon
 whose error body carries `next_available_at` (epoch ms) for the soonest reset across providers,
 not the longest. A provider that is rate limited fails over to the next healthy one first.
 
+### Anthropic Messages
+
+`POST /v1/messages` speaks the Anthropic Messages wire, so the Anthropic SDKs and
+Claude Code can point at YALR. Authenticate with `x-api-key: <yalr key>` (a
+Bearer key works too). Requests go through the same model access checks,
+billing guard, request log and failover as `/v1/chat/completions`, and bill
+identically for the same usage.
+
+```bash
+curl http://localhost:3000/v1/messages \
+  -H "x-api-key: $YALR_KEY" -H 'anthropic-version: 2023-06-01' \
+  -H 'Content-Type: application/json' \
+  -d '{"model":"gpt-4o","max_tokens":256,"messages":[{"role":"user","content":"hi"}]}'
+```
+
+System prompts, text, image, tool_use and tool_result blocks, tools,
+`tool_choice`, `stop_sequences` and `metadata.user_id` are supported.
+`thinking.budget_tokens` maps to a reasoning effort (up to 4096 low, up to
+16384 medium, above that high) and the `thinking` object is also passed to
+providers that understand it. Responses carry `stop_reason` (`end_turn`,
+`max_tokens`, `tool_use`, `refusal`) and a `request-id` header. With
+`"stream": true` the reply is the Anthropic event stream (`message_start`,
+`content_block_start`, `content_block_delta` with text, thinking or
+`input_json_delta`, `content_block_stop`, `message_delta` with usage,
+`message_stop`). Errors use `{"type":"error","error":{"type":...,"message":...}}`.
+A client that drops a stream is still billed for the usage seen.
+
 ### Audio (STT / TTS)
 
 The audio endpoints take the same shapes as OpenAI's, so any OpenAI-compatible

@@ -31,8 +31,9 @@ fn client_ip(headers: &HeaderMap, peer: Option<SocketAddr>) -> Option<String> {
     forwarded.or_else(|| peer.map(|p| p.ip().to_string()))
 }
 
-fn begin_log(
+pub(crate) fn begin_log(
     state: &AppState,
+    endpoint: &'static str,
     headers: &HeaderMap,
     peer: Option<SocketAddr>,
     user: &crate::auth::admin::AuthenticatedUser,
@@ -45,7 +46,7 @@ fn begin_log(
     }
     let inbound = Inbound {
         request_id: uuid::Uuid::new_v4().to_string(),
-        endpoint: "/v1/chat/completions",
+        endpoint,
         stream: request.stream.unwrap_or(false),
         model: request.model.clone(),
         user_id: Some(user.user.id),
@@ -101,7 +102,7 @@ pub async fn chat_handler(
 
     let request = request.with_session_header(session_header(&headers));
     let request = crate::api::max_output::with_configured_max_output(&state.db, request).await;
-    let log = begin_log(&state, &headers, peer.map(|p| p.0), &authenticated_user, &request, &body);
+    let log = begin_log(&state, "/v1/chat/completions", &headers, peer.map(|p| p.0), &authenticated_user, &request, &body);
 
     if request.stream.unwrap_or(false) {
         let stream_response = chat_completions_stream(State(state), Extension(authenticated_user), request, log).await;
