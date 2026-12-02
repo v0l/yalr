@@ -903,6 +903,7 @@ impl MetricsStore {
                     let _ = db.save_metrics_snapshot(now as i64, &json).await;
                     let cutoff = now.saturating_sub(24 * 3600 * 1000);
                     let _ = db.prune_metrics_snapshots(cutoff as i64, self.max_history_snapshots as i64).await;
+                    let _ = db.prune_quota_history(now as i64).await;
                 }
                 Err(e) => {
                     tracing::warn!(err = %e, "Failed to serialize metrics snapshot for DB");

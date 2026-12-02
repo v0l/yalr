@@ -23,6 +23,7 @@ mod pricing;
 mod provider_stats;
 mod public_stats;
 mod providers;
+mod quota_history;
 mod request_log;
 mod routing;
 mod routing_preferences;
@@ -38,6 +39,7 @@ pub use extra_body::{merge_extra_body, validate_extra_body, ExtraBody};
 pub use import::ImportReport;
 pub use modalities::DeclaredModalities;
 pub use nesting::{NestedLinkError, MAX_NESTING_DEPTH};
+pub use quota_history::QuotaReading;
 pub use request_log::{Bodies, Detail, Filter, Record, Retention, Summary};
 pub use payments::{Debit, LedgerEntry};
 pub use provider_stats::{ProviderEarning, ProviderModelTraffic, ProviderTraffic};
@@ -65,7 +67,9 @@ impl Database {
     pub async fn new(database_url: &str) -> Result<Self, sqlx::Error> {
         let pool = connect(database_url).await?;
         sqlx::migrate!("./migrations").run(&pool).await?;
-        Ok(Self::from_pool(pool))
+        let db = Self::from_pool(pool);
+        let _ = db.backfill_quota_history_from_snapshots().await;
+        Ok(db)
     }
 
     fn from_pool(pool: MySqlPool) -> Self {

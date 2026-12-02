@@ -40,7 +40,10 @@ impl HealthProbe {
             Err(_) => tracing::debug!(provider = %name, "Balance fetch timeout"),
         }
         match tokio::time::timeout(Duration::from_secs(5), provider.fetch_quota()).await {
-            Ok(Some(quota)) => self.router.metrics_store.emitter().emit_quota(&name, quota, None),
+            Ok(Some(quota)) => {
+                let _ = self.db.record_quota_snapshots(&name, &quota, chrono::Utc::now().timestamp_millis()).await;
+                self.router.metrics_store.emitter().emit_quota(&name, quota, None)
+            }
             Ok(None) => {}
             Err(_) => tracing::debug!(provider = %name, "Quota fetch timeout"),
         }
