@@ -44,8 +44,8 @@ async fn insert_one(tx: &mut Transaction<'_, MySql>, r: &Record, max_packet: usi
             cached_tokens, cache_write_tokens, weighted_input_tokens, message_count,
             system_hash, tools_hash, message_hashes, first_diverging_message,
             previous_request_id, request_bytes, response_bytes, cost_msat, failover_note,
-            quota_units, cost_usd_micro, quota_pct_at_start, quota_pct_at_end, quota_window
-        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            quota_units, cost_usd_micro, quota_pct_at_start, quota_pct_at_end, quota_window, selection
+        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
     )
     .bind(&r.request_id)
     .bind(r.started_at_ms)
@@ -96,6 +96,7 @@ async fn insert_one(tx: &mut Transaction<'_, MySql>, r: &Record, max_packet: usi
     .bind(r.quota_pct_at_start)
     .bind(r.quota_pct_at_end)
     .bind(&r.quota_window)
+    .bind(&r.selection)
     .execute(&mut **tx)
     .await?
     .last_insert_id() as i64;

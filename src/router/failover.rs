@@ -120,7 +120,7 @@ impl Router {
 
         for candidate in candidates {
             let retained = candidate.clone();
-            let Candidate { provider, model: resolved_model, route, extra_body } = candidate;
+            let Candidate { provider, model: resolved_model, route, extra_body, selection } = candidate;
             if attempt >= self.max_retries {
                 break;
             }
@@ -136,6 +136,7 @@ impl Router {
             if let Some(trace) = trace {
                 trace.begin_attempt(&provider_name);
                 trace.set_route(&route);
+                trace.set_selection(selection.as_ref());
                 trace.set_upstream_model(&resolved_model);
             }
             let result = call(provider.clone(), resolved_model, extra_body).await;

@@ -755,6 +755,14 @@ export interface RequestLogAttempt {
 
 export type HeaderPairs = [string, string][]
 
+export interface RequestLogSelection {
+  strategy: string
+  preference: { value: string; source: string } | null
+  pinned: boolean
+  skipped: { provider: string; reason: string }[]
+  position: number
+}
+
 export interface RequestLogDetail extends RequestLogSummary {
   user_id: number | null
   upstream_url: string | null
@@ -768,6 +776,7 @@ export interface RequestLogDetail extends RequestLogSummary {
   upstream_request_headers_parsed: HeaderPairs | null
   upstream_response_headers_parsed: HeaderPairs | null
   attempt_log_parsed: RequestLogAttempt[] | null
+  selection_parsed: RequestLogSelection | null
   message_hashes_parsed: string[] | null
   has_bodies: boolean
   previous_log_id: number | null

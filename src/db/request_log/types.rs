@@ -51,6 +51,7 @@ pub struct Record {
     pub quota_pct_at_start: Option<f64>,
     pub quota_pct_at_end: Option<f64>,
     pub quota_window: Option<String>,
+    pub selection: Option<String>,
     pub client_request_packed: Option<Vec<u8>>,
     pub upstream_request_packed: Option<Vec<u8>>,
     pub response_packed: Option<Vec<u8>>,
@@ -160,6 +161,7 @@ pub struct Detail {
     pub quota_pct_at_start: Option<f64>,
     pub quota_pct_at_end: Option<f64>,
     pub quota_window: Option<String>,
+    pub selection: Option<String>,
 }
 
 #[derive(Debug, sqlx::FromRow)]

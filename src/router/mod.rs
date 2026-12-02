@@ -11,6 +11,7 @@ mod input_filter;
 pub mod image;
 pub mod model_info;
 pub mod preference;
+pub mod selection;
 pub mod sticky;
 pub mod strategies;
 pub mod transient;

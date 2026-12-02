@@ -40,6 +40,26 @@ async fn insert_batch_writes_every_record_in_one_transaction() {
 }
 
 #[tokio::test]
+async fn selection_round_trips_through_the_log() {
+    let db = Database::test().await;
+    let mut r = record("s1", 1_000, false);
+    let selection = crate::router::selection::Selection {
+        strategy: "priority".into(),
+        preference: Some(crate::router::selection::PreferenceUsed { value: "cheapest".into(), source: "request".into() }),
+        pinned: true,
+        skipped: vec![crate::router::selection::Skipped::new("sick", "degraded")],
+        position: 1,
+    };
+    r.selection = Some(serde_json::to_string(&selection).unwrap());
+    let id = db.insert_request_log(r).await.unwrap();
+    let d = db.request_log_detail(id).await.unwrap().unwrap();
+    let back: crate::router::selection::Selection = serde_json::from_str(d.selection.as_deref().unwrap()).unwrap();
+    assert_eq!(back, selection);
+    let none = db.insert_request_log(record("s2", 1_001, false)).await.unwrap();
+    assert_eq!(db.request_log_detail(none).await.unwrap().unwrap().selection, None);
+}
+
+#[tokio::test]
 async fn quota_columns_round_trip_through_the_log() {
     let db = Database::test().await;
     let mut r = record("q1", 1_000, false);
