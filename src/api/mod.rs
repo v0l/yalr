@@ -61,6 +61,7 @@ mod routing_nested_tests;
 pub mod shared;
 pub mod tenant;
 pub mod quota;
+pub mod quota_cost;
 pub mod quota_fit;
 #[cfg(test)]
 mod tenant_tests;

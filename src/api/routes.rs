@@ -56,6 +56,13 @@ fn tenant(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .route("/providers/:slug/listing", get(crate::api::listing_status::provider_listing))
         .route("/providers/:slug/stats", get(provider_stats::stats))
         .route("/providers/:slug/quota-fit", get(crate::api::quota_fit::quota_fit))
+        .route(
+            "/providers/:slug/unit-weights",
+            get(crate::api::quota_cost::get_weights)
+                .put(crate::api::quota_cost::put_weights)
+                .delete(crate::api::quota_cost::delete_weights),
+        )
+        .route("/quota-costs", get(crate::api::quota_cost::quota_costs))
         .route("/providers/:slug/check", post(provider_stats::check))
         .route("/providers/:slug/verify", post(crate::api::provider_approval::verify))
         .route("/providers/:slug/verifications", get(crate::api::provider_approval::verifications))
