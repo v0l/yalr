@@ -54,7 +54,7 @@ export default function Config() {
   /* ── Config CRUD ──────────────────────────────────────────────── */
   function openCreateConfig() { setConfigForm({ ...emptyConfigForm }); setConfigDialog({ open: true, editing: null }) }
   function openEditConfig(config: RoutingConfigFull) {
-    setConfigForm({ name: config.name, strategy: config.strategy, health_check_enabled: config.health_check_enabled, health_check_interval_seconds: config.health_check_interval_seconds, health_check_timeout_seconds: config.health_check_timeout_seconds, input_modalities: config.input_modalities ?? [], output_modalities: config.output_modalities ?? [] })
+    setConfigForm({ name: config.name, strategy: config.strategy, health_check_enabled: config.health_check_enabled, health_check_interval_seconds: config.health_check_interval_seconds, health_check_timeout_seconds: config.health_check_timeout_seconds, input_modalities: config.input_modalities ?? [], output_modalities: config.output_modalities ?? [], quota_tiebreak: config.quota_tiebreak ?? false, quota_warn_hours: config.quota_warn_hours ?? undefined })
     setConfigDialog({ open: true, editing: config })
   }
 
@@ -187,6 +187,14 @@ export default function Config() {
                 </div>
               </div>
             )}
+            <div className="flex items-center gap-2">
+              <Checkbox id="c-quota-tiebreak" checked={!!configForm.quota_tiebreak} onCheckedChange={c => setConfigForm({ ...configForm, quota_tiebreak: !!c })} />
+              <Label htmlFor="c-quota-tiebreak" className="font-mono text-[12px] cursor-pointer">PREFER ACCOUNTS THAT LAST TO THE RESET</Label>
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="c-quota-warn" className="font-mono text-[10px] uppercase tracking-[0.1em] text-muted-foreground">Warn when exhausted this many hours before reset</Label>
+              <Input id="c-quota-warn" type="number" min={0} step="any" placeholder="No warning" value={configForm.quota_warn_hours ?? ''} onChange={e => setConfigForm({ ...configForm, quota_warn_hours: e.target.value === '' ? undefined : Math.max(0, Number(e.target.value) || 0) })} className="font-mono bg-surface border-border text-foreground" />
+            </div>
             <ModalityPicker
               input={configForm.input_modalities}
               output={configForm.output_modalities}

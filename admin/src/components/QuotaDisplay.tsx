@@ -1,5 +1,5 @@
 import type { ProviderHealthEntry, QuotaSnapshot } from '../types'
-import { quotaExhausted, quotaUsedPct, quotaWindowLabel, formatResetsIn, worstQuota, formatCredit, isExtraUsage } from '@/lib/quota'
+import { quotaExhausted, quotaUsedPct, quotaWindowLabel, formatResetsIn, worstQuota, formatCredit, isExtraUsage, exhaustionText, burnText } from '@/lib/quota'
 
 export interface QuotaDisplayProps {
   health?: ProviderHealthEntry
@@ -21,6 +21,7 @@ export function QuotaDisplay({ health, className, onClick }: QuotaDisplayProps) 
   const pct = quotaUsedPct(q)
   const resetsIn = formatResetsIn(q.resets_at)
   const exhausted = quotaExhausted(q)
+  const estimate = exhaustionText(q)
   const warn = exhausted || (pct !== null && pct >= 90)
   const caution = q.status === 'allowed_warning' || (pct !== null && pct >= 75)
   const barColor = warn ? 'var(--destructive)' : caution ? 'var(--warning)' : 'var(--brand)'
@@ -59,6 +60,14 @@ export function QuotaDisplay({ health, className, onClick }: QuotaDisplayProps) 
       {resetsIn && (
         <span className="font-mono text-[9px] tabular-nums text-muted-foreground">
           {exhausted ? 'resets in' : 'resets'} {resetsIn}
+        </span>
+      )}
+      {!exhausted && estimate && (
+        <span
+          className={`font-mono text-[9px] tabular-nums ${q.exhaustion_warning ? 'text-destructive' : q.exhausts_hours_before_reset ? 'text-warning' : 'text-muted-foreground'}`}
+          title={q.exhausts_at_ms ? `Projected exhaustion ${new Date(q.exhausts_at_ms).toLocaleString()}` : undefined}
+        >
+          {burnText(q)}, {estimate}
         </span>
       )}
     </Wrapper>

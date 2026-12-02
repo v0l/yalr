@@ -82,6 +82,26 @@ export function quotaWindowLabel(window?: string): string {
   }
 }
 
+export function exhaustionText(q: QuotaSnapshot): string | null {
+  if (typeof q.burn_pct_per_hour !== 'number') return null
+  if (q.burn_pct_per_hour <= 0) return 'idle, no burn'
+  const before = q.exhausts_hours_before_reset
+  if (typeof before === 'number' && before > 0) return `exhausts ${formatHours(before)} before reset`
+  if (typeof q.spare_pct_at_reset === 'number') return `lasts to reset, ${q.spare_pct_at_reset.toFixed(0)}% spare`
+  return null
+}
+
+export function burnText(q: QuotaSnapshot): string | null {
+  if (typeof q.burn_pct_per_hour !== 'number') return null
+  return `${q.burn_pct_per_hour.toFixed(2)}%/h`
+}
+
+function formatHours(hours: number): string {
+  if (hours < 1) return `${Math.max(1, Math.round(hours * 60))}m`
+  if (hours < 48) return `${hours.toFixed(1)}h`
+  return `${(hours / 24).toFixed(1)}d`
+}
+
 export function formatResetsIn(resetsAt?: number): string | null {
   if (!resetsAt) return null
   const ms = resetsAt - Date.now()

@@ -1,4 +1,5 @@
 import type { Balances, ProviderStats } from '../types/providerStats'
+import type { QuotaCostReport, QuotaFit, UnitWeights, UnitWeightsView } from '../types/quotaCost'
 import type { ApprovalView, CreatedApiKey, MyApiKey, VerificationDetail } from '../types/verification'
 import type { Payout, WithdrawalOverview } from '../types/payouts'
 import { API_BASE_URL } from './client'
@@ -22,7 +23,20 @@ async function call<T>(path: string, method = 'GET', body?: unknown): Promise<T>
 
 const slugPath = (slug: string) => `/providers/${encodeURIComponent(slug)}`
 
+async function callText(path: string): Promise<string> {
+  const token = localStorage.getItem('token')
+  const response = await fetch(`${API_BASE_URL}/api${path}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} })
+  if (!response.ok) throw new Error((await response.text().catch(() => '')) || `Request failed (${response.status})`)
+  return response.text()
+}
+
 export const tenantApi = {
+  quotaFit: (slug: string, window: string, days: number) => call<QuotaFit>(`${slugPath(slug)}/quota-fit?window=${encodeURIComponent(window)}&days=${days}`),
+  unitWeights: (slug: string) => call<UnitWeightsView>(`${slugPath(slug)}/unit-weights`),
+  setUnitWeights: (slug: string, weights: UnitWeights) => call<UnitWeightsView>(`${slugPath(slug)}/unit-weights`, 'PUT', weights),
+  resetUnitWeights: (slug: string) => call<UnitWeightsView>(`${slugPath(slug)}/unit-weights`, 'DELETE'),
+  quotaCosts: (window: string, days: number) => call<QuotaCostReport>(`/quota-costs?window=${encodeURIComponent(window)}&days=${days}`),
+  quotaCostsCsv: (window: string, days: number) => callText(`/quota-costs?format=csv&window=${encodeURIComponent(window)}&days=${days}`),
   providerStats: (slug: string, days: number) => call<ProviderStats>(`${slugPath(slug)}/stats?days=${days}`),
   checkProvider: (slug: string) => call<{ healthy: boolean; error: string | null }>(`${slugPath(slug)}/check`, 'POST'),
   myBalances: () => call<Balances>('/my/balances'),

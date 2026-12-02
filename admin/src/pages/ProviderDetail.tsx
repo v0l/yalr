@@ -6,6 +6,8 @@ import type { ProviderStats } from '@/types/providerStats'
 import { formatMilli } from '@/lib/money'
 import ProviderVerificationPanel from '@/components/ProviderVerificationPanel'
 import ProviderListingPanel from '@/components/ProviderListingPanel'
+import QuotaMeterPanel from '@/components/QuotaMeterPanel'
+import QuotaCostPanel from '@/components/QuotaCostPanel'
 
 const RANGES = [1, 7, 30, 90]
 
@@ -48,6 +50,8 @@ export default function ProviderDetail() {
       {error && <div className="panel p-3 font-mono text-[12px] text-destructive">{error}</div>}
       <ProviderListingPanel slug={slug} />
       <ProviderVerificationPanel slug={slug} />
+      <QuotaMeterPanel slug={slug} />
+      <QuotaCostPanel />
       <div className="flex gap-1 flex-wrap">
         {RANGES.map(r => (
           <button

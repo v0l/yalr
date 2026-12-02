@@ -150,6 +150,14 @@ export interface QuotaSnapshot {
   window?: string
   status?: string
   credit?: QuotaCredit
+  burn_pct_per_hour?: number
+  burn_1h_pct_per_hour?: number
+  burn_6h_pct_per_hour?: number
+  burn_window_pct_per_hour?: number
+  exhausts_at_ms?: number
+  exhausts_hours_before_reset?: number
+  spare_pct_at_reset?: number
+  exhaustion_warning?: boolean
 }
 
 export interface QuotaCredit {
@@ -390,6 +398,8 @@ export interface RoutingConfigFull {
   updated_at: string
   input_modalities?: Modality[]
   output_modalities?: Modality[]
+  quota_tiebreak?: boolean
+  quota_warn_hours?: number | null
   providers: RoutingConfigProvider[]
 }
 
@@ -403,6 +413,8 @@ export interface RoutingConfigCreateRequest {
   health_check_timeout_seconds: number
   input_modalities: Modality[]
   output_modalities: Modality[]
+  quota_tiebreak?: boolean
+  quota_warn_hours?: number
 }
 
 export interface RoutingConfigUpdateRequest {
@@ -413,6 +425,8 @@ export interface RoutingConfigUpdateRequest {
   health_check_timeout_seconds?: number
   input_modalities?: Modality[]
   output_modalities?: Modality[]
+  quota_tiebreak?: boolean
+  quota_warn_hours?: number
 }
 
 export interface RoutingConfigProviderCreateRequest {
