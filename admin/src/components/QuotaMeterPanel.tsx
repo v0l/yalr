@@ -125,8 +125,18 @@ export default function QuotaMeterPanel({ slug }: { slug: string }) {
                 <button onClick={applyFitted} className="text-brand hover:underline">Use these weights</button>
               </div>
             )}
+            {!fit.weights && fit.reference && (
+              <div className="font-mono text-[12px] tabular-nums space-y-1">
+                <div className="text-muted-foreground">Relative to the best determined column ({fit.reference.column.replace('_', ' ')} = 1), capacity {number(fit.reference.capacity_units, 0)} units</div>
+                <div className="flex flex-wrap gap-x-6 gap-y-1">
+                  {Object.entries(fit.reference.weights).filter(([k]) => k !== fit.reference?.column).map(([k, v]) => (
+                    <span key={k}><span className="text-muted-foreground">{k.replace('_', ' ')}</span> {number(v)}</span>
+                  ))}
+                </div>
+              </div>
+            )}
             {(fit.weights === null || fit.warnings.some(w => w.includes('collinear'))) && (
-              <div className="font-mono text-[12px] text-warning">Weak fit: weights are relative to fresh input = 1 and are not trusted until the warnings below clear</div>
+              <div className="font-mono text-[12px] text-warning">Weak fit: these numbers are not trusted as meter unit weights until the warnings below clear</div>
             )}
             {fit.warnings.map(w => (
               <div key={w} className="font-mono text-[12px] text-warning break-words">{w}</div>

@@ -4,6 +4,7 @@ use serde::Serialize;
 
 pub const MIN_INTERVALS: usize = 30;
 pub const MAX_CONDITION: f64 = 30.0;
+pub const MAX_RELATIVE_ERROR: f64 = 0.25;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -24,6 +25,17 @@ impl Column {
             "request" => Some(Column::Request),
             "seconds" => Some(Column::Seconds),
             _ => None,
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Column::Input => "input",
+            Column::CacheWrite => "cache_write",
+            Column::CacheRead => "cache_read",
+            Column::Output => "output",
+            Column::Request => "request",
+            Column::Seconds => "per_second",
         }
     }
 
@@ -114,7 +126,15 @@ impl Default for FitOptions<'static> {
 }
 
 #[derive(Debug, Clone, Serialize)]
+pub struct ReferenceFit {
+    pub column: String,
+    pub capacity_units: f64,
+    pub weights: std::collections::BTreeMap<String, f64>,
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub struct FitResult {
+    pub reference: Option<ReferenceFit>,
     pub intervals: usize,
     pub weights: Option<UnitWeights>,
     pub capacity_units: Option<f64>,
@@ -230,9 +250,29 @@ fn condition_number(cols: &[Vec<f64>]) -> Option<f64> {
     Some((max / min).sqrt())
 }
 
+fn relative_errors(cols: &[Vec<f64>], coef: &[f64], y: &[f64], rss: f64) -> Vec<Option<f64>> {
+    let active: Vec<usize> = (0..cols.len()).filter(|&i| coef[i] > 0.0).collect();
+    let mut out = vec![None; cols.len()];
+    if y.len() <= active.len() || active.is_empty() {
+        return out;
+    }
+    let sigma = (rss.max(0.0) / (y.len() - active.len()) as f64).sqrt();
+    let gram: Vec<Vec<f64>> = active.iter().map(|&i| active.iter().map(|&j| dot(&cols[i], &cols[j])).collect()).collect();
+    for (k, &i) in active.iter().enumerate() {
+        let mut unit = vec![0.0; active.len()];
+        unit[k] = 1.0;
+        if let Some(inv_col) = solve(gram.clone(), unit) {
+            let variance = inv_col[k].max(0.0);
+            out[i] = Some(sigma * variance.sqrt() / coef[i]);
+        }
+    }
+    out
+}
+
 pub fn fit(intervals: &[Interval], options: FitOptions<'_>) -> FitResult {
     let mut warnings = Vec::new();
     let mut result = FitResult {
+        reference: None,
         intervals: intervals.len(),
         weights: None,
         capacity_units: None,
@@ -287,11 +327,29 @@ pub fn fit(intervals: &[Interval], options: FitOptions<'_>) -> FitResult {
     let per_pct = |column: Column| -> f64 {
         kept.iter().zip(&coef).find(|(k, _)| k.0 == column).map_or(0.0, |(k, v)| v / k.1)
     };
+    let errors = relative_errors(&cols, &coef, &y, rss);
+    let determined: Vec<(Column, f64)> = kept
+        .iter()
+        .zip(&errors)
+        .filter_map(|(k, e)| e.filter(|e| *e <= MAX_RELATIVE_ERROR).map(|e| (k.0, e)))
+        .collect();
+    let input_determined = determined.iter().any(|(c, _)| *c == Column::Input);
     let input = per_pct(Column::Input);
     if input <= 0.0 {
-        warnings.push("fresh input has no fitted effect, weights relative to it are undefined".into());
+        warnings.push("fresh input is not determined by this data (no fitted effect), so weights relative to it are meaningless".into());
+    } else if !input_determined {
+        let shown = kept.iter().zip(&errors).find(|(k, _)| k.0 == Column::Input).and_then(|(_, e)| *e);
+        warnings.push(match shown {
+            Some(e) => format!("fresh input is not determined by this data (relative error {:.0}%), so weights relative to it are meaningless", e * 100.0),
+            None => "fresh input is not determined by this data, so weights relative to it are meaningless".into(),
+        });
     }
-    let trustworthy = !collinear && intervals.len() >= options.min_intervals && input > 0.0;
+    if let Some((reference, _)) = determined.iter().min_by(|a, b| a.1.total_cmp(&b.1)) {
+        let base = per_pct(*reference);
+        let weights = determined.iter().map(|(c, _)| (c.name().to_string(), per_pct(*c) / base)).collect();
+        result.reference = Some(ReferenceFit { column: reference.name().to_string(), capacity_units: 100.0 / base, weights });
+    }
+    let trustworthy = !collinear && intervals.len() >= options.min_intervals && input > 0.0 && input_determined;
     if trustworthy {
         result.weights = Some(UnitWeights {
             input: 1.0,
@@ -420,6 +478,43 @@ mod tests {
 
     fn request(at: i64, output: f64) -> RequestUse {
         RequestUse { completed_ms: at, mix: mix(0.0, 0.0, 0.0, output) }
+    }
+
+    fn real_shaped(n: usize) -> Vec<Interval> {
+        let mut rng = Lcg(5);
+        let truth = UnitWeights::default();
+        let mut intervals = Vec::new();
+        for _ in 0..n {
+            let volume = 200_000.0 + rng.next() * 3_000_000.0;
+            let jitter = |rng: &mut Lcg| 0.6 + rng.next() * 0.8;
+            let m = mix(
+                volume * 0.00002 * jitter(&mut rng),
+                volume * 0.04 * jitter(&mut rng),
+                volume * 0.95 * (0.9 + rng.next() * 0.2),
+                volume * 0.01 * jitter(&mut rng),
+            );
+            let pct = truth.units(&m) / 650_000_000.0 * 100.0 * (1.0 + 0.1 * (rng.next() - 0.5));
+            intervals.push(Interval { delta_pct: pct, mix: m });
+        }
+        intervals
+    }
+
+    #[test]
+    fn real_shaped_data_with_tiny_fresh_input_gives_no_input_relative_weights_and_warns() {
+        let result = fit(&real_shaped(120), FitOptions::default());
+        println!("{result:?}");
+        assert!(result.weights.is_none(), "{result:?}");
+        assert!(result.capacity_units.is_none(), "{result:?}");
+        assert!(result.warnings.iter().any(|w| w.contains("fresh input") && w.contains("not determined")), "{:?}", result.warnings);
+    }
+
+    #[test]
+    fn real_shaped_data_reports_weights_relative_to_the_best_determined_column() {
+        let result = fit(&real_shaped(120), FitOptions::default());
+        let reference = result.reference.expect("reference");
+        assert_eq!(reference.column, "cache_read");
+        assert!(reference.capacity_units > 0.0);
+        assert_eq!(reference.weights.get("cache_read"), Some(&1.0));
     }
 
     #[test]

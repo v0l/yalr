@@ -11,7 +11,14 @@ export interface UnitWeightsView extends UnitWeights {
   is_default: boolean
 }
 
+export interface QuotaFitReference {
+  column: string
+  capacity_units: number
+  weights: Record<string, number>
+}
+
 export interface QuotaFit {
+  reference?: QuotaFitReference | null
   slug: string
   window: string
   days: number
