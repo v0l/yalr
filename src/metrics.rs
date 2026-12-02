@@ -532,6 +532,8 @@ pub struct ProviderHealthSnapshot {
     pub provider: String,
     pub balance: Option<CurrencyAmount>,
     pub quota: Option<QuotaSnapshot>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub quotas: Vec<QuotaSnapshot>,
 }
 
 impl MetricsStore {
@@ -894,18 +896,17 @@ impl MetricsStore {
             let map = self.aggregates.read().unwrap();
             map.iter().map(|(provider, agg)| {
                 let balance = agg.balance();
-                let quota = agg.quota().and_then(|qs| {
-                    // Pick the most-consumed window for graphing.
-                    qs.into_iter().reduce(|a, b| {
-                        let ap = a.used_pct.unwrap_or(0.0);
-                        let bp = b.used_pct.unwrap_or(0.0);
-                        if ap >= bp { a } else { b }
-                    })
+                let all_quotas = agg.quota().unwrap_or_default();
+                let quota = all_quotas.iter().cloned().reduce(|a, b| {
+                    let ap = a.used_pct.unwrap_or(0.0);
+                    let bp = b.used_pct.unwrap_or(0.0);
+                    if ap >= bp { a } else { b }
                 });
                 ProviderHealthSnapshot {
                     provider: provider.clone(),
                     balance,
                     quota,
+                    quotas: all_quotas,
                 }
             }).collect()
         };

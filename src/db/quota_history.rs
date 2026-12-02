@@ -239,6 +239,7 @@ mod tests {
                     provider: "p".into(),
                     balance: None,
                     quota: Some(snap("7d", pct, "allowed", 99_000)),
+                    quotas: vec![],
                 }],
             })
             .unwrap()

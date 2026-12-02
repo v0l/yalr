@@ -68,6 +68,7 @@ export const requestLogDetail: RequestLogDetail = {
   user_id: 7, upstream_url: 'https://api.alpha.example.com/v1/chat/completions', upstream_status: 200, finish_reason: 'stop',
   system_hash: 'abc', tools_hash: null, request_bytes: 4000, response_bytes: 9000,
   client_headers_parsed: [['content-type', 'application/json']], upstream_request_headers_parsed: [], upstream_response_headers_parsed: [],
+  selection_parsed: null,
   attempt_log_parsed: [
     { provider: 'beta', upstream_url: 'https://api.beta.example.com/v1', upstream_status: 503, error: 'upstream returned 503 service unavailable from the pool behind the balancer', at_ms: 300 },
     { provider: 'alpha', upstream_url: 'https://api.alpha.example.com/v1', upstream_status: 200, error: null, at_ms: 900 },

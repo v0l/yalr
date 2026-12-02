@@ -38,6 +38,8 @@ export interface QuotaCostRow {
   metered_requests: number
   cost_usd_per_pct: number | null
   units_per_pct: number | null
+  window_readings?: number
+  na_reason?: string | null
 }
 
 export interface QuotaCostReport {

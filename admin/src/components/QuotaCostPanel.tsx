@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { Fragment, useEffect, useState } from 'react'
 import { tenantApi } from '@/api/tenantApi'
 import type { QuotaCostReport } from '@/types/quotaCost'
 
@@ -85,7 +85,8 @@ export default function QuotaCostPanel() {
             {rows.length === 0 ? (
               <tr><td colSpan={11} className="px-2 py-10 text-center font-mono text-[13px] text-muted-foreground">{'>'} NO TRAFFIC IN THIS PERIOD</td></tr>
             ) : rows.map(r => (
-              <tr key={`${r.provider}/${r.model}`} className="border-b border-border/50 hover:bg-surface font-mono text-[12px] tabular-nums">
+              <Fragment key={`${r.provider}/${r.model}`}>
+              <tr className="border-b border-border/50 hover:bg-surface font-mono text-[12px] tabular-nums">
                 <td className="px-2 py-2.5">{r.provider}</td>
                 <td className="px-2 py-2.5">{r.model}</td>
                 <td className="px-2 py-2.5 text-right">{r.requests.toLocaleString()}</td>
@@ -95,9 +96,11 @@ export default function QuotaCostPanel() {
                 <td className="px-2 py-2.5 text-right">{r.output_tokens.toLocaleString()}</td>
                 <td className="px-2 py-2.5 text-right">{usd(r.list_cost_usd_micro)}</td>
                 <td className="px-2 py-2.5 text-right">{ratio(r.quota_units, 0)}</td>
-                <td className="px-2 py-2.5 text-right">{r.window_pct.toFixed(2)}%</td>
-                <td className="px-2 py-2.5 text-right">{r.cost_usd_per_pct === null ? 'n/a' : `$${ratio(r.cost_usd_per_pct, 2)}`}</td>
+                <td className="px-2 py-2.5 text-right">{r.na_reason ? <span title={r.na_reason}>n/a</span> : `${r.window_pct.toFixed(1)}%`}</td>
+                <td className="px-2 py-2.5 text-right">{r.cost_usd_per_pct === null ? <span title={r.na_reason ?? undefined}>n/a</span> : `$${ratio(r.cost_usd_per_pct, 2)}`}</td>
               </tr>
+              {r.na_reason && <tr className="border-b border-border/50 font-mono text-[11px] text-muted-foreground"><td colSpan={11} className="px-2 pb-2">{r.provider} / {r.model}: {r.na_reason}</td></tr>}
+              </Fragment>
             ))}
           </tbody>
         </table>

@@ -197,6 +197,7 @@ export interface ProviderHealthSnapshot {
   provider: string
   balance?: CurrencyAmount
   quota?: QuotaSnapshot
+  quotas?: QuotaSnapshot[]
 }
 
 export interface MetricsSnapshot {

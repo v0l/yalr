@@ -125,6 +125,9 @@ export default function QuotaMeterPanel({ slug }: { slug: string }) {
                 <button onClick={applyFitted} className="text-brand hover:underline">Use these weights</button>
               </div>
             )}
+            {(fit.weights === null || fit.warnings.some(w => w.includes('collinear'))) && (
+              <div className="font-mono text-[12px] text-warning">Weak fit: weights are relative to fresh input = 1 and are not trusted until the warnings below clear</div>
+            )}
             {fit.warnings.map(w => (
               <div key={w} className="font-mono text-[12px] text-warning break-words">{w}</div>
             ))}
