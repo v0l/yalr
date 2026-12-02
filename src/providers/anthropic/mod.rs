@@ -21,7 +21,7 @@ use convert::{build_anthropic_request, build_client, convert_messages};
 pub use convert::{prompt_cache_enabled, set_prompt_cache_enabled};
 #[cfg(test)]
 pub use convert::CACHE_TOGGLE_TEST_LOCK;
-use response::{anthropic_response_to_openai, map_anthropic_error};
+use response::{anthropic_chat_response, map_anthropic_error};
 
 /// Anthropic-specific provider using the async-anthropic crate.
 ///
@@ -124,7 +124,7 @@ impl Provider for AnthropicProvider {
             .await
             .map_err(map_anthropic_error)?;
 
-        Ok(anthropic_response_to_openai(&response, &request.model).into())
+        Ok(anthropic_chat_response(&response, &request.model))
     }
 
     fn chat_completions_stream(
@@ -273,6 +273,80 @@ mod tests {
 
         let response = provider.chat_completions(&request).await.unwrap();
         assert_eq!(response.choices[0].message.content.as_deref(), Some("a cat"));
+    }
+
+    #[tokio::test]
+    async fn thinking_blocks_become_reasoning_content() {
+        use wiremock::matchers::{body_partial_json, method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/messages"))
+            .and(body_partial_json(serde_json::json!({
+                "thinking": {"type": "adaptive"},
+                "output_config": {"effort": "high"}
+            })))
+            .respond_with(ResponseTemplate::new(200).set_body_raw(
+                r#"{"id":"msg_1","type":"message","role":"assistant","model":"claude-opus-5-5","content":[{"type":"thinking","thinking":"hmm","signature":"s"},{"type":"text","text":"done"}],"stop_reason":"end_turn","usage":{"input_tokens":5,"output_tokens":2}}"#,
+                "application/json",
+            ))
+            .mount(&server)
+            .await;
+
+        let provider = AnthropicProvider::new("Anthropic", None, &server.uri(), Some("k"));
+        let request: ChatRequest = serde_json::from_str(
+            r#"{"model":"claude-opus-5-5","reasoning_effort":"high","messages":[{"role":"user","content":"hi"}]}"#,
+        )
+        .unwrap();
+
+        let response = provider.chat_completions(&request).await.unwrap();
+        assert_eq!(response.choices[0].message.content.as_deref(), Some("done"));
+        assert_eq!(response.message_field(0, "reasoning_content").and_then(|v| v.as_str()), Some("hmm"));
+        let wire = serde_json::to_value(&response).unwrap();
+        assert_eq!(wire["choices"][0]["message"]["reasoning_content"], "hmm");
+    }
+
+    #[tokio::test]
+    async fn thinking_deltas_stream_as_reasoning_content() {
+        use futures::StreamExt;
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let sse = concat!(
+            "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"claude-opus-5-5\",\"content\":[],\"usage\":{\"input_tokens\":5,\"output_tokens\":1}}}\n\n",
+            "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"\"}}\n\n",
+            "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"hmm\"}}\n\n",
+            "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"signature_delta\",\"signature\":\"sig\"}}\n\n",
+            "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n",
+            "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n",
+            "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"done\"}}\n\n",
+            "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":1}\n\n",
+            "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":3}}\n\n",
+            "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n",
+        );
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/v1/messages"))
+            .respond_with(ResponseTemplate::new(200).set_body_raw(sse, "text/event-stream"))
+            .mount(&server)
+            .await;
+
+        let provider = AnthropicProvider::new("Anthropic", None, &server.uri(), Some("k"));
+        let request: ChatRequest = serde_json::from_str(
+            r#"{"model":"claude-opus-5-5","stream":true,"messages":[{"role":"user","content":"hi"}]}"#,
+        )
+        .unwrap();
+
+        let chunks: Vec<_> = provider.chat_completions_stream(&request).unwrap().collect().await;
+        let chunks: Vec<_> = chunks.into_iter().map(Result::unwrap).collect();
+        let reasoning: String = chunks
+            .iter()
+            .filter_map(|c| c.choices[0].delta.reasoning_content.clone())
+            .collect();
+        let text: String = chunks.iter().filter_map(|c| c.choices[0].delta.content.clone()).collect();
+        assert_eq!(reasoning, "hmm");
+        assert_eq!(text, "done");
     }
 
     #[tokio::test]

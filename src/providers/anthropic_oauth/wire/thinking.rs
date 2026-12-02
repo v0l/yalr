@@ -1,36 +1,6 @@
 use super::*;
+use crate::providers::anthropic_thinking::{anthropic_effort, supports_adaptive_thinking};
 use crate::providers::ChatRequest;
-
-fn supports_adaptive_thinking(model: &str) -> bool {
-    let Some(rest) = model.strip_prefix("claude-") else {
-        return false;
-    };
-    let mut parts = rest.split('-');
-    if !parts.next().is_some_and(|family| family.chars().all(|c| c.is_ascii_alphabetic())) {
-        return false;
-    }
-    let major = parts.next().and_then(|p| p.parse::<u32>().ok());
-    let minor = parts
-        .next()
-        .filter(|p| p.len() <= 2)
-        .and_then(|p| p.parse::<u32>().ok())
-        .unwrap_or(0);
-    match major {
-        Some(major) => major >= 5 || (major == 4 && minor >= 6),
-        None => false,
-    }
-}
-
-fn anthropic_effort(reasoning_effort: &str) -> Option<&'static str> {
-    match reasoning_effort {
-        "none" | "minimal" | "low" => Some("low"),
-        "medium" => Some("medium"),
-        "high" => Some("high"),
-        "xhigh" => Some("xhigh"),
-        "max" => Some("max"),
-        _ => None,
-    }
-}
 
 pub fn apply_thinking(body: &mut MessagesRequest, request: &ChatRequest) {
     if !supports_adaptive_thinking(&body.model) {

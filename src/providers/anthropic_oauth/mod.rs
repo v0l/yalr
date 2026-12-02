@@ -25,7 +25,7 @@ use crate::providers::quota::{
     has_extra_usage,
 };
 use wire::*;
-pub use wire::{finish_reason, finish_reason_enum, rejects_sampling_params};
+pub use wire::{finish_reason, finish_reason_enum, reasoning_chunk, rejects_sampling_params};
 
 const BETA_HEADER: &str = "claude-code-20250219,oauth-2025-04-20,interleaved-thinking-2025-05-14,prompt-caching-scope-2026-01-05";
 const ANTHROPIC_VERSION: &str = "2023-06-01";

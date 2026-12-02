@@ -5,6 +5,34 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::providers::*;
 
+pub(super) fn thinking_text(response: &async_anthropic::types::CreateMessagesResponse) -> Option<String> {
+    let text: String = response
+        .content
+        .iter()
+        .flatten()
+        .filter_map(|block| match block {
+            async_anthropic::types::MessageContent::Thinking(t) => Some(t.thinking.as_str()),
+            _ => None,
+        })
+        .collect();
+    Some(text).filter(|t| !t.is_empty())
+}
+
+pub(super) fn anthropic_chat_response(
+    response: &async_anthropic::types::CreateMessagesResponse,
+    model_name: &str,
+) -> crate::providers::ChatResponse {
+    let converted = anthropic_response_to_openai(response, model_name);
+    let Some(thinking) = thinking_text(response) else {
+        return converted.into();
+    };
+    let mut value = serde_json::to_value(&converted).unwrap_or_default();
+    if let Some(message) = value.pointer_mut("/choices/0/message").and_then(|m| m.as_object_mut()) {
+        message.insert("reasoning_content".to_string(), thinking.into());
+    }
+    crate::providers::ChatResponse::from_value(value).unwrap_or_else(|_| converted.into())
+}
+
 pub(super) fn anthropic_response_to_openai(
     response: &async_anthropic::types::CreateMessagesResponse,
     model_name: &str,

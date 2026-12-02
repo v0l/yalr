@@ -44,6 +44,7 @@ pub mod request;
 pub mod response;
 pub mod anthropic;
 pub(crate) mod anthropic_media;
+pub(crate) mod anthropic_thinking;
 pub mod anthropic_oauth;
 pub mod openai_oauth;
 pub mod provider_trait;

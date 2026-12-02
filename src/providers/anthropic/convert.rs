@@ -265,6 +265,7 @@ fn set_cache_breakpoint(block: &mut async_anthropic::types::MessageContent) {
         MessageContent::ToolUse(t) => t.cache_control = cc,
         MessageContent::ToolResult(t) => t.cache_control = cc,
         MessageContent::Image(m) | MessageContent::Document(m) => m.cache_control = cc,
+        MessageContent::Thinking(_) | MessageContent::RedactedThinking(_) => {}
     }
 }
 
@@ -272,9 +273,10 @@ fn set_cache_breakpoint(block: &mut async_anthropic::types::MessageContent) {
 pub(super) fn build_anthropic_request(
     system: Option<String>,
     mut messages: Vec<async_anthropic::types::Message>,
-    request: &CreateChatCompletionRequest,
+    request: &ChatRequest,
     max_tokens: u32,
 ) -> async_anthropic::types::CreateMessagesRequest {
+    let plan = crate::providers::anthropic_thinking::ThinkingPlan::for_request(request);
     let mut builder = async_anthropic::types::CreateMessagesRequestBuilder::default();
     builder.model(&request.model);
 
@@ -290,9 +292,16 @@ pub(super) fn build_anthropic_request(
     }
 
     builder.messages(messages);
-    builder.max_tokens(max_tokens as i32);
+    builder.max_tokens(plan.max_tokens(max_tokens) as i32);
 
-    if let Some(temp) = request.temperature {
+    if let Some(thinking) = plan.thinking_value() {
+        builder.thinking(thinking);
+    }
+    if let Some(output_config) = plan.output_config_value() {
+        builder.output_config(output_config);
+    }
+
+    if let Some(temp) = request.temperature.filter(|_| plan.mode.is_none()) {
         if !crate::providers::anthropic_oauth::rejects_sampling_params(&request.model) {
             builder.temperature(temp);
         }
@@ -518,11 +527,11 @@ mod tests {
     #[tokio::test]
     async fn test_system_prompt_cache_breakpoint_toggle() {
         let _guard = CACHE_TOGGLE_TEST_LOCK.lock().unwrap();
-        let request = CreateChatCompletionRequest {
+        let request = ChatRequest::from(CreateChatCompletionRequest {
             model: "claude-3-5-sonnet-20241022".to_string(),
             messages: vec![],
             ..Default::default()
-        };
+        });
 
         let two_user_msgs = || {
             convert_messages(&[
@@ -577,7 +586,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_build_request_includes_tools() {
-        let request = CreateChatCompletionRequest {
+        let request = ChatRequest::from(CreateChatCompletionRequest {
             model: "claude-3-haiku-20240307".to_string(),
             messages: vec![],
             tools: Some(vec![
@@ -601,7 +610,7 @@ mod tests {
                 ),
             ),
             ..Default::default()
-        };
+        });
 
         let built = build_anthropic_request(None, vec![], &request, 4096);
         let tools = built.tools.expect("tools should be set");
@@ -632,6 +641,44 @@ mod tests {
         let (system, messages) = convert_messages(&request.messages);
         let body = serde_json::to_value(build_anthropic_request(system, messages, &request, request.required_max_tokens(None))).unwrap();
         assert!((body["temperature"].as_f64().unwrap() - 0.7).abs() < 1e-6);
+    }
+
+    fn thinking_body(json: &str) -> serde_json::Value {
+        let request: crate::providers::ChatRequest = serde_json::from_str(json).unwrap();
+        let (system, messages) = convert_messages(&request.messages);
+        serde_json::to_value(build_anthropic_request(system, messages, &request, request.required_max_tokens(None))).unwrap()
+    }
+
+    #[test]
+    fn reasoning_effort_reaches_adaptive_models() {
+        let body = thinking_body(r#"{"model":"claude-opus-5-5","reasoning_effort":"high","messages":[{"role":"user","content":"hi"}]}"#);
+        assert_eq!(body["thinking"]["type"], "adaptive");
+        assert_eq!(body["output_config"]["effort"], "high");
+    }
+
+    #[test]
+    fn reasoning_effort_becomes_a_budget_on_older_models() {
+        let body = thinking_body(r#"{"model":"claude-sonnet-4-20250514","max_tokens":20000,"temperature":0.5,"reasoning_effort":"medium","messages":[{"role":"user","content":"hi"}]}"#);
+        assert_eq!(body["thinking"]["type"], "enabled");
+        assert_eq!(body["thinking"]["budget_tokens"], 4096);
+        assert!(body.get("output_config").is_none());
+        assert!(body.get("temperature").is_none());
+        assert_eq!(body["max_tokens"], 20000);
+    }
+
+    #[test]
+    fn client_thinking_object_passes_through_with_room_above_the_budget() {
+        let body = thinking_body(r#"{"model":"claude-sonnet-4-5","max_tokens":2000,"thinking":{"type":"enabled","budget_tokens":5000},"messages":[{"role":"user","content":"hi"}]}"#);
+        assert_eq!(body["thinking"]["type"], "enabled");
+        assert_eq!(body["thinking"]["budget_tokens"], 5000);
+        assert!(body["max_tokens"].as_u64().unwrap() > 5000);
+    }
+
+    #[test]
+    fn no_thinking_fields_without_a_request_for_them() {
+        let body = thinking_body(r#"{"model":"claude-opus-5-5","messages":[{"role":"user","content":"hi"}]}"#);
+        assert!(body.get("thinking").is_none());
+        assert!(body.get("output_config").is_none());
     }
 
     fn max_tokens_sent(body: &str, configured: Option<u32>) -> serde_json::Value {

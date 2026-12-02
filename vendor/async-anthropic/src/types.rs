@@ -184,6 +184,12 @@ pub struct CreateMessagesRequest {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[builder(default)]
     pub system: Option<SystemPrompt>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[builder(default)]
+    pub thinking: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[builder(default)]
+    pub output_config: Option<Value>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Builder)]
@@ -227,6 +233,22 @@ pub enum MessageContent {
     Text(Text),
     Image(Media),
     Document(Media),
+    Thinking(Thinking),
+    RedactedThinking(RedactedThinking),
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+pub struct Thinking {
+    #[serde(default)]
+    pub thinking: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signature: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+pub struct RedactedThinking {
+    #[serde(default)]
+    pub data: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -399,6 +421,8 @@ impl Serialize for ToolChoice {
 pub enum ContentBlockDelta {
     TextDelta { text: String },
     InputJsonDelta { partial_json: String },
+    ThinkingDelta { thinking: String },
+    SignatureDelta { signature: String },
 }
 
 #[derive(Clone, Serialize, Deserialize, Debug, Eq, PartialEq)]

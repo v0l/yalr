@@ -12,7 +12,7 @@ use super::response::map_anthropic_error;
 /// Build a streaming chat completion as an OpenAI-compatible chunk stream.
 pub(super) fn chat_completions_stream(
     client: async_anthropic::Client,
-    request: &CreateChatCompletionRequest,
+    request: &ChatRequest,
     max_tokens: u32,
 ) -> Result<BoxStream<'static, Result<StreamingChunk, ProviderError>>, ProviderError> {
     crate::providers::anthropic_media::check_media(&request.messages)?;
@@ -128,6 +128,10 @@ pub(super) fn chat_completions_stream(
                                 };
                                 yield Ok(chunk);
                             }
+                            async_anthropic::types::ContentBlockDelta::ThinkingDelta { thinking } => {
+                                yield Ok(crate::providers::anthropic_oauth::reasoning_chunk(&message_id, &model_name, thinking));
+                            }
+                            async_anthropic::types::ContentBlockDelta::SignatureDelta { .. } => {}
                             async_anthropic::types::ContentBlockDelta::InputJsonDelta { partial_json } => {
                                 let tool_index = tool_block_indices.get(&index).copied().unwrap_or(0);
                                 let created = SystemTime::now()
