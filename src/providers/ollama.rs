@@ -226,6 +226,14 @@ impl Provider for OllamaProvider {
         self.inner.speech(request).await
     }
 
+    async fn responses_stream(
+        &self,
+        request: &CreateResponse,
+        body_defaults: &serde_json::Map<String, serde_json::Value>,
+    ) -> Result<crate::providers::provider_trait::ResponsesStream, ProviderError> {
+        self.inner.responses_stream(request, body_defaults).await
+    }
+
     async fn image_generations(
         &self,
         request: &crate::providers::image::ImageGenerationRequest,

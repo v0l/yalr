@@ -186,6 +186,15 @@ impl Provider for GuardedProvider {
         self.inner.responses_with_body(request, body_defaults).await.map_err(sanitize)
     }
 
+    async fn responses_stream(
+        &self,
+        request: &CreateResponse,
+        body_defaults: &serde_json::Map<String, serde_json::Value>,
+    ) -> Result<crate::providers::provider_trait::ResponsesStream, ProviderError> {
+        self.allow().await?;
+        self.inner.responses_stream(request, body_defaults).await.map_err(sanitize)
+    }
+
     async fn transcriptions(&self, request: &TranscriptionRequest) -> Result<TranscriptionResponse, ProviderError> {
         self.allow().await?;
         self.inner.transcriptions(request).await.map_err(sanitize)

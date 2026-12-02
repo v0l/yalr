@@ -4,7 +4,7 @@ use std::sync::Arc;
 use async_openai::types::responses::{CreateResponse, Response as ApiResponse};
 use axum::{
     extract::{ConnectInfo, Extension, State},
-    http::{HeaderMap, StatusCode},
+    http::{header, HeaderMap, StatusCode},
     response::IntoResponse,
     Json,
 };
@@ -56,6 +56,30 @@ pub async fn create_response(
     }
 
     let session = crate::api::chat::session_header(&headers);
+    if request.stream.unwrap_or(false) {
+        let result = state
+            .config
+            .router
+            .responses_stream(&request, Some(metrics_user(&authenticated)), Some(metered.trace()))
+            .await;
+        return match result {
+            Ok(upstream) => {
+                let content_type = upstream.content_type.clone();
+                let tapped = metered.tap(content_type.clone(), upstream.stream);
+                let body = axum::body::Body::from_stream(tapped);
+                Ok(([(header::CONTENT_TYPE, content_type)], body).into_response())
+            }
+            Err(e) => {
+                tracing::error!(model = %model, error = %e, "Response stream failed");
+                metered.fail(&e.to_string());
+                let cap = crate::api::quota::retry_cap_ms(&state, &model).await;
+                if let Some(limited) = crate::api::shared::failure_response(&e, cap) {
+                    return Err(limited);
+                }
+                Err((StatusCode::BAD_REQUEST, error_body(&e.to_string(), "router_error")))
+            }
+        };
+    }
     let result = state
         .config
         .router
