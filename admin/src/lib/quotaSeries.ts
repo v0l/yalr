@@ -36,24 +36,39 @@ function windowsOf(h: { quota?: QuotaSnapshot; quotas?: QuotaSnapshot[] }): Quot
   return h.quota ? [h.quota] : []
 }
 
-function wasReset(prev: { pct: number; resetsAt?: number } | undefined, pct: number, resetsAt?: number): boolean {
-  if (!prev) return false
-  if (pct < prev.pct) return true
-  return prev.resetsAt !== undefined && resetsAt !== undefined && resetsAt !== prev.resetsAt && pct <= prev.pct
+interface Last { pct: number; resetsAt?: number; instance: number }
+
+const RESET_TIME_JITTER_MS = 60_000
+
+function windowEnded(prev: Last, pct: number, resetsAt: number | undefined, timestampMs: number): boolean {
+  if (prev.resetsAt !== undefined && resetsAt !== undefined) return resetsAt - prev.resetsAt > RESET_TIME_JITTER_MS
+  if (prev.resetsAt !== undefined) return timestampMs >= prev.resetsAt && pct < prev.pct
+  return pct < prev.pct
 }
 
-export function quotaSeries(hist: MetricsSnapshot[], selP: string | null): Record<string, number | null>[] {
-  const last = new Map<string, { pct: number; resetsAt?: number }>()
+export function instanceKey(base: string, instance: number): string {
+  return instance === 0 ? base : `${base}|${instance}`
+}
+
+export function baseQuotaKey(key: string): string {
+  const { provider, window } = parseQuotaKey(key)
+  return quotaKey(provider, window)
+}
+
+export function quotaSeries(hist: MetricsSnapshot[], selP: string | null): Record<string, number>[] {
+  const last = new Map<string, Last>()
   return hist.map(snap => {
-    const out: Record<string, number | null> = {}
+    const out: Record<string, number> = {}
     for (const h of snap.provider_health ?? []) {
       if (selP && h.provider !== selP) continue
       for (const q of windowsOf(h)) {
         const pct = quotaUsedPct(q)
         if (pct === null) continue
-        const key = quotaKey(h.provider, q.window ?? 'quota')
-        out[key] = wasReset(last.get(key), pct, q.resets_at) ? null : pct
-        last.set(key, { pct, resetsAt: q.resets_at })
+        const base = quotaKey(h.provider, q.window ?? 'quota')
+        const prev = last.get(base)
+        const instance = prev ? prev.instance + (windowEnded(prev, pct, q.resets_at, snap.timestamp_ms) ? 1 : 0) : 0
+        out[instanceKey(base, instance)] = pct
+        last.set(base, { pct, resetsAt: q.resets_at, instance })
       }
     }
     return out

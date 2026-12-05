@@ -1,5 +1,5 @@
 import puppeteer, { type HTTPRequest } from 'puppeteer-core'
-import { mkdirSync } from 'node:fs'
+import { mkdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 const base = process.env.ADMIN_URL ?? 'http://127.0.0.1:4173'
@@ -17,7 +17,9 @@ function health(i: number) {
   return [{ provider: 'Claude Ultra', quota: quotas[0], quotas }]
 }
 
-const history = Array.from({ length: 60 }, (_, i) => ({ timestamp_ms: now - (60 - i) * 600_000, providers: [], provider_health: health(i) }))
+const history = process.env.HISTORY_FILE
+  ? JSON.parse(readFileSync(process.env.HISTORY_FILE, 'utf8'))
+  : Array.from({ length: 60 }, (_, i) => ({ timestamp_ms: now - (60 - i) * 600_000, providers: [], provider_health: health(i) }))
 
 function body(url: URL): unknown {
   const p = url.pathname

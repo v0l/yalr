@@ -2,7 +2,7 @@ import { memo, useMemo } from 'react'
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend } from 'recharts'
 import { ActivityIcon, GaugeIcon, DollarSignIcon, ShieldAlertIcon } from 'lucide-react'
 import type { MetricsSnapshot, CurrencyAmount } from '../types'
-import { quotaSeries, quotaLineName, QUOTA_GROUPS, QUOTA_PREFIX, quotaGroup, parseQuotaKey } from '@/lib/quotaSeries'
+import { quotaSeries, quotaLineName, QUOTA_GROUPS, QUOTA_PREFIX, quotaGroup, parseQuotaKey, baseQuotaKey } from '@/lib/quotaSeries'
 
 const COLORS = ['var(--brand)', 'var(--warning)', '#a855f7', '#ec4899', '#84cc16', '#f97316']
 const TICK = { fontSize: 11, fontFamily: '"JetBrains Mono", monospace', fill: 'var(--muted-foreground)' }
@@ -10,7 +10,7 @@ const MARGIN = { top: 10, right: 20, left: 10, bottom: 10 }
 const LEGEND = { fontSize: '11px', fontFamily: '"JetBrains Mono", monospace', paddingTop: '12px' }
 const TOOLTIP = { background: 'var(--card)', border: '1px solid var(--border)', borderRadius: '2px', fontSize: '12px', fontFamily: '"JetBrains Mono", monospace', padding: '8px 12px' }
 
-interface LineDef { key: string; name: string; color: string }
+interface LineDef { key: string; name: string; color: string; single?: boolean; hideLegend?: boolean }
 interface BalanceLine extends LineDef { currency: string }
 
 function balanceDisplay(b: CurrencyAmount): number {
@@ -81,7 +81,7 @@ function Panel({ icon, title, subtitle, children }: { icon: React.ReactNode; tit
   )
 }
 
-function Chart({ points, lines, domain, breakAtGaps, children }: { points: Point[]; lines: LineDef[]; domain?: [number, number]; breakAtGaps?: boolean; children?: React.ReactNode }) {
+function Chart({ points, lines, domain, children }: { points: Point[]; lines: LineDef[]; domain?: [number, number]; children?: React.ReactNode }) {
   return (
     <ResponsiveContainer width="100%" height={340}>
       <LineChart data={points} margin={MARGIN}>
@@ -91,7 +91,7 @@ function Chart({ points, lines, domain, breakAtGaps, children }: { points: Point
         {!children && <Tooltip contentStyle={TOOLTIP} />}
         <Legend wrapperStyle={LEGEND} />
         {lines.map(l => (
-          <Line key={l.key} type="monotone" dataKey={l.key} name={l.name} stroke={l.color} strokeWidth={2} dot={false} connectNulls={!breakAtGaps} isAnimationActive={false} />
+          <Line key={l.key} type="monotone" dataKey={l.key} name={l.name} stroke={l.color} strokeWidth={2} legendType={l.hideLegend ? 'none' : 'line'} dot={l.single ? { r: 3, fill: l.color, stroke: l.color } : false} connectNulls isAnimationActive={false} />
         ))}
       </LineChart>
     </ResponsiveContainer>
@@ -118,10 +118,16 @@ function MetricsCharts({ hist, selP, selM }: { hist: MetricsSnapshot[]; selP: st
 
   const quotaPanels = useMemo(() => {
     const keys = keysWith(points, [QUOTA_PREFIX])
-    return QUOTA_GROUPS.map(g => ({
-      ...g,
-      lines: keys.filter(k => quotaGroup(parseQuotaKey(k).window) === g.id).map((k, i) => ({ key: k, name: quotaLineName(k), color: COLORS[i % COLORS.length] })),
-    })).filter(g => g.lines.length > 0)
+    const bases = Array.from(new Set(keys.map(baseQuotaKey)))
+    return QUOTA_GROUPS.map(g => {
+      const groupBases = bases.filter(b => quotaGroup(parseQuotaKey(b).window) === g.id)
+      const lines: LineDef[] = keys.filter(k => groupBases.includes(baseQuotaKey(k))).map(k => {
+        const base = baseQuotaKey(k)
+        const count = points.reduce((n, p) => n + (typeof p[k] === 'number' ? 1 : 0), 0)
+        return { key: k, name: quotaLineName(base), color: COLORS[groupBases.indexOf(base) % COLORS.length], single: count === 1, hideLegend: k !== base && keys.includes(base) }
+      })
+      return { ...g, lines }
+    }).filter(g => g.lines.length > 0)
   }, [points])
 
   const left = balanceLines.filter(l => l.currency !== 'usd_micro')
@@ -159,7 +165,7 @@ function MetricsCharts({ hist, selP, selM }: { hist: MetricsSnapshot[]; selP: st
       )}
       {quotaPanels.map(g => (
         <Panel key={g.id} icon={<ShieldAlertIcon className="size-4 text-warning" />} title={g.title} subtitle={subtitle}>
-          <Chart points={points} lines={g.lines} domain={[0, 100]} breakAtGaps />
+          <Chart points={points} lines={g.lines} domain={[0, 100]} />
         </Panel>
       ))}
     </div>
