@@ -86,6 +86,7 @@ export default function Register() {
           >
             Sign up
           </Button>
+          {busy && <p className="font-mono text-[10px] text-muted-foreground/70">Checking this browser, a second or two</p>}
         </form>
 
         {nostrLogin && (
