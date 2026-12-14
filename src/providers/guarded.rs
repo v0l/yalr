@@ -121,7 +121,7 @@ impl Provider for GuardedProvider {
     }
 
     fn slug(&self) -> &str {
-        self.inner.slug()
+        &self.slug
     }
 
     async fn list_models(&self) -> Result<Vec<Model>, ProviderError> {

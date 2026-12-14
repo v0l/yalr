@@ -208,3 +208,43 @@ async fn a_pending_user_provider_is_never_polled_in_the_background() {
     tokio::time::sleep(Duration::from_millis(1500)).await;
     assert!(catcher.received_requests().await.unwrap().len() >= 2);
 }
+
+#[tokio::test]
+async fn a_pending_provider_with_an_underscore_slug_leaves_no_health_rows() {
+    let db = Arc::new(Database::test().await);
+    let router = Router::new(MetricsStore::new(100), db.clone())
+        .with_list_timeout(full_name::LIST_TIMEOUT)
+        .with_egress(crate::providers::egress::Egress::loopback_for_tests());
+    let alice = db.add_test_user("alice", false).await;
+    db.create_routing_config(crate::db::NewRoutingConfig {
+        name: "fast".into(),
+        strategy: "round_robin".into(),
+        health_check_enabled: true,
+        health_check_interval_seconds: 1,
+        health_check_timeout_seconds: 1,
+    })
+    .await
+    .unwrap();
+    let platform = backend(&["acme/b"], Duration::ZERO).await;
+    let record = db
+        .create_owned_provider(
+            alice.id,
+            NewProvider {
+                name: "alice/pen_test",
+                slug: "u1-pen_test",
+                base_url: "http://callback-catcher.invalid:9/v1",
+                api_key: None,
+                provider_type: Some(ProviderType::OpenAi),
+            },
+        )
+        .await
+        .unwrap();
+    add(&db, "plat", &platform).await;
+
+    router.reload_config().await.unwrap();
+    router.settle_background().await;
+    tokio::time::sleep(Duration::from_millis(3500)).await;
+    assert!(platform.received_requests().await.unwrap().len() >= 2);
+    let rows = db.health_uptime(0, 0).await.unwrap();
+    assert!(rows.iter().all(|r| r.provider_id != record.id), "pending provider got health rows");
+}
