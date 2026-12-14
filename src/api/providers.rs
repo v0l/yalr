@@ -244,6 +244,7 @@ pub async fn create_provider(
     let slug = scope.provider_slug(&request.slug)?;
     let extra_body = crate::api::shared::parse_extra_body(request.extra_body.clone())?;
     if let Some(owner) = scope.owner() {
+        crate::api::account_caps::check_providers(&state, owner).await?;
         let (recent, pending) = state.db.owned_provider_counts(owner).await.map_err(internal)?;
         if recent >= crate::api::abuse::CREATES_PER_DAY as i64 {
             return Err((StatusCode::TOO_MANY_REQUESTS, "You can add 5 providers a day, try again tomorrow".to_string()));

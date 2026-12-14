@@ -232,6 +232,9 @@ pub async fn create_routing_config(
         health_check_interval_seconds: request.health_check_interval_seconds,
         health_check_timeout_seconds: request.health_check_timeout_seconds,
     };
+    if let Some(owner) = scope.owner() {
+        crate::api::account_caps::check_configs(&state, owner).await?;
+    }
     let created = state.db.create_owned_routing_config(scope.owner(), config).await.map_err(internal)?;
     let created = store_modalities(&state, created, &declared).await?;
     Ok(Json(full_response(&state, created).await?))

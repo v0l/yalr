@@ -16,7 +16,10 @@ pub async fn create_api_key(
     Json(req): Json<CreateApiKeyRequest>,
 ) -> Result<Json<ApiKeyResponse>, (StatusCode, String)> {
     let user_id = authenticated_user.user.id;
-    
+    if !authenticated_user.user.is_admin {
+        crate::api::account_caps::check_keys(&state, user_id).await?;
+    }
+
     let plain_key = generate_api_key();
     let key_hash = hash_api_key(&plain_key);
     let last_four = get_last_four(&plain_key);

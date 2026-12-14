@@ -1,6 +1,7 @@
 pub mod account_routing;
 pub mod anthropic;
 pub mod abuse;
+pub mod account_caps;
 pub mod client_ip;
 pub mod audio;
 pub mod body_limit;
