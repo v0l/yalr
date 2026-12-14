@@ -239,6 +239,7 @@ async fn a_pending_provider_with_an_underscore_slug_leaves_no_health_rows() {
         .with_writer(move || writer.clone())
         .finish();
     let _guard = tracing::subscriber::set_default(subscriber);
+    tracing::callsite::rebuild_interest_cache();
     let db = Arc::new(Database::test().await);
     let router = Router::new(MetricsStore::new(100), db.clone())
         .with_list_timeout(full_name::LIST_TIMEOUT)
@@ -273,8 +274,9 @@ async fn a_pending_provider_with_an_underscore_slug_leaves_no_health_rows() {
     router.settle_background().await;
     tokio::time::sleep(Duration::from_millis(3500)).await;
     assert!(platform.received_requests().await.unwrap().len() >= 2);
+    tracing::warn!("capture control");
     let log = captured.text();
-    assert!(log.contains("plat"), "capture saw nothing: {log}");
+    assert!(log.contains("capture control"), "capture saw nothing: {log}");
     assert!(!log.contains("pen_test"), "pending provider was logged: {log}");
     let rows = db.health_uptime(0, 0).await.unwrap();
     assert!(rows.iter().all(|r| r.provider_id != record.id), "pending provider got health rows");
