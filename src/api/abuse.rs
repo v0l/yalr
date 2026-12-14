@@ -63,17 +63,6 @@ impl ProviderLimits {
     }
 }
 
-pub fn client_ip(headers: &axum::http::HeaderMap, peer: Option<std::net::SocketAddr>) -> String {
-    headers
-        .get("x-forwarded-for")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.split(',').next())
-        .map(|v| v.trim().to_string())
-        .filter(|v| !v.is_empty())
-        .or_else(|| peer.map(|p| p.ip().to_string()))
-        .unwrap_or_else(|| "unknown".to_string())
-}
-
 pub async fn owner_contact<F: std::future::Future>(
     state: &crate::state::AppState,
     scope: &crate::api::tenant::Scope,

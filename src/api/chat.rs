@@ -22,14 +22,7 @@ fn reject(log: Option<Pending>, status: &str, reason: &str) {
     }
 }
 
-fn client_ip(headers: &HeaderMap, peer: Option<SocketAddr>) -> Option<String> {
-    let forwarded = headers
-        .get("x-forwarded-for")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.split(',').next())
-        .map(|v| v.trim().to_string());
-    forwarded.or_else(|| peer.map(|p| p.ip().to_string()))
-}
+use crate::api::client_ip::client_ip;
 
 pub(crate) fn begin_log(
     state: &AppState,

@@ -52,16 +52,6 @@ fn limiter() -> &'static Limiter {
     LIMITER.get_or_init(Limiter::default)
 }
 
-fn client_ip(headers: &HeaderMap, peer: Option<SocketAddr>) -> String {
-    headers
-        .get("x-forwarded-for")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.split(',').next())
-        .map(|v| v.trim().to_string())
-        .or_else(|| peer.map(|p| p.ip().to_string()))
-        .unwrap_or_else(|| "unknown".to_string())
-}
-
 fn valid_username(name: &str) -> bool {
     (3..=32).contains(&name.len())
         && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '.')
@@ -108,7 +98,7 @@ pub async fn register(
             format!("Password must be {MIN_PASSWORD}-{MAX_PASSWORD} characters"),
         ));
     }
-    if !limiter().allow(&client_ip(&headers, peer.map(|p| p.0))) {
+    if !limiter().allow(&crate::api::client_ip::client_key(&headers, peer.map(|p| p.0))) {
         return Err((StatusCode::TOO_MANY_REQUESTS, "Too many sign ups from this address, try later".to_string()));
     }
     if state.db.user_exists(&username).await.map_err(internal)? {
@@ -293,6 +283,17 @@ mod tests {
         assert_eq!(res.status(), StatusCode::TOO_MANY_REQUESTS);
         let other = app.oneshot(register_request("3.3.3.4", "elsewhere", "password1")).await.unwrap();
         assert_eq!(other.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn a_forged_forwarded_for_does_not_reset_the_sign_up_limit() {
+        let (_state, app) = app(true).await;
+        for i in 0..MAX_PER_WINDOW {
+            let res = app.clone().oneshot(register_request(&format!("9.9.{i}.1, 7.7.7.7"), &format!("forge{i}"), "password1")).await.unwrap();
+            assert_eq!(res.status(), StatusCode::OK, "{i}");
+        }
+        let res = app.oneshot(register_request("9.9.99.1, 7.7.7.7", "forge-more", "password1")).await.unwrap();
+        assert_eq!(res.status(), StatusCode::TOO_MANY_REQUESTS);
     }
 
     #[tokio::test]

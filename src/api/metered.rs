@@ -124,14 +124,7 @@ pub fn usage_in_body(content_type: &str, body: &[u8]) -> Option<TokenUsage> {
     }
 }
 
-fn client_ip(headers: &HeaderMap, peer: Option<SocketAddr>) -> Option<String> {
-    headers
-        .get("x-forwarded-for")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.split(',').next())
-        .map(|v| v.trim().to_string())
-        .or_else(|| peer.map(|p| p.ip().to_string()))
-}
+use crate::api::client_ip::client_ip;
 
 pub struct RequestInfo<'a> {
     pub endpoint: &'static str,

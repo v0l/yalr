@@ -254,7 +254,7 @@ pub async fn create_provider(
                 "You have 3 providers waiting for approval. Verify or delete one first".to_string(),
             ));
         }
-        let ip = crate::api::abuse::client_ip(&headers, peer.map(|p| p.0));
+        let ip = crate::api::client_ip::client_key(&headers, peer.map(|p| p.0));
         state.config.router.abuse_limits.create(owner, &ip)?;
     }
     let name = match scope.owner() {
