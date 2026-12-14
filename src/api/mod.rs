@@ -1,6 +1,7 @@
 pub mod account_routing;
 pub mod anthropic;
 pub mod abuse;
+pub mod user_cleanup;
 pub mod account_caps;
 pub mod client_ip;
 pub mod audio;

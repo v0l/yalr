@@ -118,6 +118,7 @@ fn admin(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .route("/api-keys/:id/usage", get(crate::api::usage::key_usage))
         .route("/users/:id/usage", get(crate::api::usage::user_usage))
         .route("/users", get(users::list_users).post(users::create_user))
+        .route("/users/cleanup", post(crate::api::user_cleanup::delete_unused_accounts))
         .route("/users/:id/api-keys", post(create_api_key_for_user))
         .route("/users/:id", get(users::get_user).put(users::update_user).delete(users::delete_user))
         .route("/payments/balances/:user_id", get(users::get_user_balance_details))
