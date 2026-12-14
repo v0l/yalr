@@ -30,6 +30,9 @@ export default function Users() {
   const [dialogOpen, setDialogOpen] = useState(false)
   const [deleteTarget, setDeleteTarget] = useState<User | null>(null)
   const [saving, setSaving] = useState(false)
+  const [cleanFrom, setCleanFrom] = useState('')
+  const [cleanTo, setCleanTo] = useState('')
+  const [cleanMatched, setCleanMatched] = useState<number | null>(null)
 
   const [formData, setFormData] = useState<CreateUserRequest>({
     username: '', password: '', external_id: '', user_type: 'internal', is_admin: false,
@@ -68,6 +71,17 @@ export default function Users() {
     try { await api.createUser(formData); setDialogOpen(false); setSuccessMessage('USER CREATED'); loadUsers() }
     catch (e) { setError(e instanceof Error ? e.message : 'Failed to create user') }
     finally { setSaving(false) }
+  }
+
+  async function runCleanup(dryRun: boolean) {
+    if (!cleanFrom || !cleanTo) { setError('Pick a start and an end time'); return }
+    try {
+      const r = await api.cleanupUnusedAccounts(new Date(cleanFrom).toISOString(), new Date(cleanTo).toISOString(), dryRun)
+      setSuccessMessage(dryRun ? `${r.matched} UNUSED ACCOUNTS MATCH` : `${r.deleted} UNUSED ACCOUNTS DELETED`)
+      setCleanMatched(dryRun ? r.matched : null)
+      if (!dryRun) loadUsers()
+    }
+    catch (e) { setError(e instanceof Error ? e.message : 'Cleanup failed') }
   }
 
   async function handleDelete() {
@@ -112,6 +126,14 @@ export default function Users() {
           <AlertDescription className="flex items-center justify-between">{error}<Button variant="ghost" size="icon-xs" onClick={() => setError(null)} className="text-destructive">×</Button></AlertDescription>
         </Alert>
       )}
+
+      <div className="panel p-4 flex flex-wrap items-end gap-2">
+        <div className="w-full font-mono text-[10px] uppercase tracking-wider text-muted-foreground">Delete unused accounts created in a range (no payments, no balance, no approved provider)</div>
+        <Input type="datetime-local" value={cleanFrom} onChange={e => { setCleanFrom(e.target.value); setCleanMatched(null) }} className="w-56 border-border bg-surface font-mono text-[12px]" />
+        <Input type="datetime-local" value={cleanTo} onChange={e => { setCleanTo(e.target.value); setCleanMatched(null) }} className="w-56 border-border bg-surface font-mono text-[12px]" />
+        <Button variant="outline" onClick={() => runCleanup(true)} className="font-mono text-[12px] uppercase tracking-wider">Preview</Button>
+        <Button variant="destructive" disabled={!cleanMatched} onClick={() => runCleanup(false)} className="font-mono text-[12px] uppercase tracking-wider">Delete {cleanMatched ?? 0}</Button>
+      </div>
 
       <Input
         value={search}

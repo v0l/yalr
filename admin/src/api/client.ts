@@ -738,6 +738,17 @@ export const api = {
     return response.json()
   },
 
+  async cleanupUnusedAccounts(from: string, to: string, dryRun: boolean): Promise<{ dry_run: boolean; matched: number; deleted: number }> {
+    const headers = await getAuthHeaders()
+    const response = await fetch(`${API_BASE_URL}/api/users/cleanup`, {
+      method: 'POST',
+      headers: { ...headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ from, to, dry_run: dryRun }),
+    })
+    if (!response.ok) throw new Error((await response.text()) || 'Cleanup failed')
+    return response.json()
+  },
+
   async deleteUser(id: number): Promise<{ message: string }> {
     const headers = await getAuthHeaders()
     const response = await fetch(`${API_BASE_URL}/api/users/${id}`, {
