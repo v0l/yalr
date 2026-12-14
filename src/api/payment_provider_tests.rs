@@ -251,6 +251,17 @@ async fn on_the_gateway_the_config_says_gateway_with_cards() {
 }
 
 #[tokio::test]
+async fn anonymous_accounts_from_one_address_hit_the_sign_up_limit() {
+    let r = lnd().await;
+    for i in 0..crate::auth::signup_gate::SIGNUPS_PER_ADDRESS_PER_HOUR {
+        let (status, body) = r.anonymous_invoice(1000).await;
+        assert_eq!(status, 200, "{i} {body}");
+    }
+    let (status, body) = r.anonymous_invoice(1000).await;
+    assert_eq!(status, 429, "{body}");
+}
+
+#[tokio::test]
 async fn on_lnd_a_refund_pays_the_users_invoice_from_the_node() {
     let r = lnd().await;
     let alice = r.alice().await;

@@ -146,6 +146,7 @@ fn gateway(state: &AppState) -> Option<Arc<dyn PaymentProvider>> {
 
 pub async fn create_invoice(
     State(state): State<Arc<AppState>>,
+    peer: Option<axum::extract::ConnectInfo<std::net::SocketAddr>>,
     headers: HeaderMap,
     Json(body): Json<InvoiceRequest>,
 ) -> Response {
@@ -170,13 +171,23 @@ pub async fn create_invoice(
             Ok(id) => (id, false),
             Err(response) => return response,
         },
-        Purpose::Create => match create_account(&state.db, &secret, &public_id).await {
-            Ok(id) => (id, true),
-            Err(e) => {
-                tracing::error!(error = %e, "Failed to create anonymous account");
-                return error(StatusCode::INTERNAL_SERVER_ERROR, "Failed to create account");
+        Purpose::Create => {
+            let kind = crate::auth::signup_gate::Kind::Anonymous;
+            let admitted = match crate::auth::signup_gate::admit(&state.db, &headers, peer.map(|p| p.0), kind).await {
+                Ok(admitted) => admitted,
+                Err((status, message)) => return error(status, message),
+            };
+            match create_account(&state.db, &secret, &public_id).await {
+                Ok(id) => {
+                    admitted.record(&state.db, id).await;
+                    (id, true)
+                }
+                Err(e) => {
+                    tracing::error!(error = %e, "Failed to create anonymous account");
+                    return error(StatusCode::INTERNAL_SERVER_ERROR, "Failed to create account");
+                }
             }
-        },
+        }
     };
 
     let created = gateway

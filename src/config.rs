@@ -151,6 +151,12 @@ pub struct AuthConfig {
     pub allowed_pubkeys: Option<Vec<String>>,
     #[serde(default = "default_true")]
     pub open_registration: bool,
+    #[serde(default = "default_signup_pow_bits")]
+    pub signup_pow_bits: u32,
+}
+
+fn default_signup_pow_bits() -> u32 {
+    crate::auth::pow::DIFFICULTY_BITS
 }
 
 impl Default for Config {
@@ -250,6 +256,7 @@ impl AppConfig {
                     .map(|keys| keys.into_iter().collect())
                     .unwrap_or_default(),
                 open_registration: a.open_registration,
+                signup_pow_bits: a.signup_pow_bits,
             }
         }).unwrap_or_default();
 

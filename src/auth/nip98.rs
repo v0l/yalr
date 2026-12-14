@@ -15,11 +15,17 @@ pub struct AuthConfig {
     pub enabled: bool,
     pub allowed_pubkeys: HashSet<String>,
     pub open_registration: bool,
+    pub signup_pow_bits: u32,
 }
 
 impl Default for AuthConfig {
     fn default() -> Self {
-        Self { enabled: false, allowed_pubkeys: HashSet::new(), open_registration: true }
+        Self {
+            enabled: false,
+            allowed_pubkeys: HashSet::new(),
+            open_registration: true,
+            signup_pow_bits: crate::auth::pow::DIFFICULTY_BITS,
+        }
     }
 }
 

@@ -17,6 +17,7 @@ mod modalities;
 mod nesting;
 mod nostr_identity;
 mod ownership;
+mod signup_guard;
 mod spam_cleanup;
 mod payments;
 pub mod payouts;

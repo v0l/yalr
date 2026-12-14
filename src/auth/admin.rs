@@ -325,18 +325,35 @@ pub(crate) fn verified_pubkey(
     Ok(pubkey)
 }
 
-async fn nostr_user(
+fn nostr_user(
     state: &Arc<AppState>,
+    req: &Request,
     header: &str,
-    method: &str,
-    path: &str,
+) -> impl std::future::Future<Output = Result<User, StatusCode>> + Send + 'static {
+    let state = state.clone();
+    let pubkey = verified_pubkey(&state, header, req.method().as_str(), original_path(req));
+    let headers = req.headers().clone();
+    let peer = req.extensions().get::<axum::extract::ConnectInfo<std::net::SocketAddr>>().map(|c| c.0);
+    async move { nostr_account(&state, pubkey?, &headers, peer).await }
+}
+
+async fn nostr_account(
+    state: &Arc<AppState>,
+    pubkey: String,
+    headers: &axum::http::HeaderMap,
+    peer: Option<std::net::SocketAddr>,
 ) -> Result<User, StatusCode> {
-    let pubkey = verified_pubkey(state, header, method, path)?;
-    let user = state
-        .db
-        .get_or_create_user_by_nostr_pubkey(&pubkey)
-        .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let db_error = |_| StatusCode::INTERNAL_SERVER_ERROR;
+    if let Some(user) = state.db.get_user_by_external_id(&pubkey, UserType::Nostr).await.map_err(db_error)? {
+        return Ok(user);
+    }
+    if !state.config.auth_config.open_registration {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    let kind = crate::auth::signup_gate::Kind::Named;
+    let admitted = crate::auth::signup_gate::admit(&state.db, headers, peer, kind).await.map_err(|e| e.0)?;
+    let user = state.db.get_or_create_user_by_nostr_pubkey(&pubkey).await.map_err(db_error)?;
+    admitted.record(&state.db, user.id).await;
     crate::auth::admin::refresh_profile(state, &user);
     Ok(user)
 }
@@ -373,7 +390,7 @@ pub async fn auth_middleware(
 
     if let Some(auth) = &auth_header {
         if auth.starts_with("Nostr ") {
-            let user = nostr_user(&state, auth, req.method().as_str(), original_path(&req)).await?;
+            let user = nostr_user(&state, &req, auth).await?;
 
             // Attach authenticated user to request extensions
             let authenticated_user = AuthenticatedUser {
@@ -435,7 +452,7 @@ pub async fn admin_middleware(
 
     if let Some(auth) = &auth_header {
         if auth.starts_with("Nostr ") {
-            let user = nostr_user(&state, auth, req.method().as_str(), original_path(&req)).await?;
+            let user = nostr_user(&state, &req, auth).await?;
 
             // Check if user is admin
             if !user.is_admin {

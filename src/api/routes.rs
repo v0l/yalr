@@ -39,6 +39,7 @@ fn public() -> Router<Arc<AppState>> {
         .route("/auth/setup", post(setup_first_user))
         .route("/auth/login", post(login))
         .route("/auth/register", post(crate::auth::signup::register))
+        .route("/auth/challenge", get(crate::auth::signup::challenge))
         .route("/auth/nostr", post(crate::auth::signup::nostr_login))
         .route("/setup/status", get(check_setup_complete))
         .route("/webhooks/revolut-business", post(crate::api::payouts::revolut_webhook))
