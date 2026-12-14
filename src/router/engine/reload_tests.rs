@@ -209,8 +209,36 @@ async fn a_pending_user_provider_is_never_polled_in_the_background() {
     assert!(catcher.received_requests().await.unwrap().len() >= 2);
 }
 
+#[derive(Clone, Default)]
+struct Captured(Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl std::io::Write for Captured {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Captured {
+    fn text(&self) -> String {
+        String::from_utf8_lossy(&self.0.lock().unwrap()).into_owned()
+    }
+}
+
 #[tokio::test]
 async fn a_pending_provider_with_an_underscore_slug_leaves_no_health_rows() {
+    let captured = Captured::default();
+    let writer = captured.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::DEBUG)
+        .with_ansi(false)
+        .with_writer(move || writer.clone())
+        .finish();
+    let _guard = tracing::subscriber::set_default(subscriber);
     let db = Arc::new(Database::test().await);
     let router = Router::new(MetricsStore::new(100), db.clone())
         .with_list_timeout(full_name::LIST_TIMEOUT)
@@ -245,6 +273,9 @@ async fn a_pending_provider_with_an_underscore_slug_leaves_no_health_rows() {
     router.settle_background().await;
     tokio::time::sleep(Duration::from_millis(3500)).await;
     assert!(platform.received_requests().await.unwrap().len() >= 2);
+    let log = captured.text();
+    assert!(log.contains("plat"), "capture saw nothing: {log}");
+    assert!(!log.contains("pen_test"), "pending provider was logged: {log}");
     let rows = db.health_uptime(0, 0).await.unwrap();
     assert!(rows.iter().all(|r| r.provider_id != record.id), "pending provider got health rows");
 }

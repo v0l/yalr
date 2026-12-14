@@ -3,9 +3,9 @@ use axum::http::StatusCode;
 use crate::api::tenant::{internal, TenantError};
 use crate::state::AppState;
 
-pub const PROVIDERS_PER_ACCOUNT: usize = 20;
-pub const CONFIGS_PER_ACCOUNT: usize = 20;
-pub const KEYS_PER_ACCOUNT: usize = 20;
+pub const PROVIDERS_PER_ACCOUNT: usize = 5;
+pub const CONFIGS_PER_ACCOUNT: usize = 5;
+pub const KEYS_PER_ACCOUNT: usize = 10;
 
 fn full(what: &str, cap: usize) -> TenantError {
     (StatusCode::TOO_MANY_REQUESTS, format!("An account can hold {cap} {what}, delete one first"))
@@ -40,6 +40,14 @@ mod tests {
     use super::*;
     use crate::api::tenant_tests::tenancy;
     use crate::db::{NewApiKey, NewProvider, NewRoutingConfig};
+
+    #[test]
+    fn caps_leave_headroom_over_the_largest_real_account_on_14_dec() {
+        let (most_providers, most_configs, most_keys) = (1, 0, 3);
+        assert!(PROVIDERS_PER_ACCOUNT >= most_providers * 5, "largest real account owned 1 provider");
+        assert!(CONFIGS_PER_ACCOUNT >= 5 && most_configs == 0, "no real account owned a routing config");
+        assert!(KEYS_PER_ACCOUNT >= most_keys * 3, "non admin accounts held at most 3 keys");
+    }
 
     #[tokio::test]
     async fn an_account_at_its_cap_cannot_add_providers_configs_or_keys() {
