@@ -10,7 +10,7 @@ use futures::StreamExt;
 use crate::providers::audio::{SpeechRequest, SpeechResponse, TranscriptionRequest, TranscriptionResponse};
 use crate::providers::decision::{DecisionRequest, DecisionResponse};
 use crate::providers::egress::{caller, Egress};
-use crate::providers::image::{ImageGenerationRequest, ImageResponse, ImageUploadRequest};
+use crate::providers::image::{ImageGenerationRequest, MediaResponse, ImageUploadRequest};
 use crate::providers::{ChatRequest, Provider, ProviderError, StreamingChunk};
 use crate::router::ModelRuntimeInfo;
 
@@ -210,12 +210,17 @@ impl Provider for GuardedProvider {
         self.inner.list_voices(model).await.map_err(sanitize)
     }
 
-    async fn image_generations(&self, request: &ImageGenerationRequest) -> Result<ImageResponse, ProviderError> {
+    async fn image_generations(&self, request: &ImageGenerationRequest) -> Result<MediaResponse, ProviderError> {
         self.allow().await?;
         self.inner.image_generations(request).await.map_err(sanitize)
     }
 
-    async fn image_uploads(&self, request: &ImageUploadRequest) -> Result<ImageResponse, ProviderError> {
+    async fn videos(&self, call: &crate::providers::video::VideoCall) -> Result<MediaResponse, ProviderError> {
+        self.allow().await?;
+        self.inner.videos(call).await.map_err(sanitize)
+    }
+
+    async fn image_uploads(&self, request: &ImageUploadRequest) -> Result<MediaResponse, ProviderError> {
         self.allow().await?;
         self.inner.image_uploads(request).await.map_err(sanitize)
     }

@@ -231,6 +231,13 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .layer(limited(IMAGE_BODY_LIMIT_BYTES))
         .layer(auth());
 
+    let video_routes = Router::new()
+        .route("/v1/videos", post(crate::api::videos::create))
+        .route("/v1/videos/:id", get(crate::api::videos::status))
+        .route("/v1/videos/:id/content", get(crate::api::videos::content))
+        .layer(limited(IMAGE_BODY_LIMIT_BYTES))
+        .layer(auth());
+
     let decision_routes = Router::new()
         .route("/v1/systemone", post(crate::api::decisions::decide))
         .route("/api/alpha/decisions", post(crate::api::decisions::decide))
@@ -269,6 +276,7 @@ pub fn build_app(state: Arc<AppState>) -> Router {
         .merge(messages_routes)
         .merge(audio_routes)
         .merge(image_routes)
+        .merge(video_routes)
         .merge(decision_routes)
         .merge(routstr_protected_routes)
         .merge(anonymous_payment_routes)

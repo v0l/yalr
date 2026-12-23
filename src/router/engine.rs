@@ -394,6 +394,10 @@ impl Router {
         Candidate::untracked(provider, model, body)
     }
 
+    pub async fn provider_by_slug(&self, slug: &str) -> Option<Arc<dyn Provider>> {
+        self.providers.read().await.get(slug).cloned()
+    }
+
     pub async fn get_providers(&self) -> Vec<Arc<dyn Provider>> {
         self.providers.read().await.values().cloned().collect()
     }

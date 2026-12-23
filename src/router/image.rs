@@ -1,5 +1,5 @@
 use crate::metrics::MetricsUser;
-use crate::providers::image::{ImageGenerationRequest, ImageResponse, ImageUploadRequest};
+use crate::providers::image::{ImageGenerationRequest, MediaResponse, ImageUploadRequest};
 use crate::request_log::Trace;
 use crate::router::engine::{Router, RouterError};
 
@@ -8,7 +8,7 @@ impl Router {
         &self,
         request: &ImageGenerationRequest,
         user: Option<MetricsUser>,
-    ) -> Result<ImageResponse, RouterError> {
+    ) -> Result<MediaResponse, RouterError> {
         self.image_generations_traced(request, user, None).await
     }
 
@@ -17,7 +17,7 @@ impl Router {
         request: &ImageGenerationRequest,
         user: Option<MetricsUser>,
         trace: Option<&Trace>,
-    ) -> Result<ImageResponse, RouterError> {
+    ) -> Result<MediaResponse, RouterError> {
         self.capability_failover(&request.model, "images.generations", user, trace, |provider, model, body| {
             let mut request = request.clone();
             request.model = model;
@@ -33,7 +33,7 @@ impl Router {
         &self,
         request: &ImageUploadRequest,
         user: Option<MetricsUser>,
-    ) -> Result<ImageResponse, RouterError> {
+    ) -> Result<MediaResponse, RouterError> {
         self.image_uploads_traced(request, user, None).await
     }
 
@@ -42,7 +42,7 @@ impl Router {
         request: &ImageUploadRequest,
         user: Option<MetricsUser>,
         trace: Option<&Trace>,
-    ) -> Result<ImageResponse, RouterError> {
+    ) -> Result<MediaResponse, RouterError> {
         self.capability_failover(&request.model, request.operation(), user, trace, |provider, model, body| {
             let mut request = request.clone();
             request.model = model;
@@ -80,12 +80,12 @@ mod tests {
     }
 
     impl FakeImager {
-        fn answer(&self, model: &str) -> Result<ImageResponse, ProviderError> {
+        fn answer(&self, model: &str) -> Result<MediaResponse, ProviderError> {
             self.seen_models.lock().unwrap().push(model.to_string());
             if !self.supported {
                 return Err(ProviderError::Unsupported("chat only".into()));
             }
-            Ok(ImageResponse {
+            Ok(MediaResponse {
                 content_type: "application/json".into(),
                 stream: Box::pin(futures::stream::once(async {
                     Ok(Bytes::from_static(br#"{"data":[]}"#))
@@ -126,13 +126,13 @@ mod tests {
         async fn image_generations(
             &self,
             request: &ImageGenerationRequest,
-        ) -> Result<ImageResponse, ProviderError> {
+        ) -> Result<MediaResponse, ProviderError> {
             self.answer(&request.model)
         }
         async fn image_uploads(
             &self,
             request: &ImageUploadRequest,
-        ) -> Result<ImageResponse, ProviderError> {
+        ) -> Result<MediaResponse, ProviderError> {
             self.answer(&request.model)
         }
     }

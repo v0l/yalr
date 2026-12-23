@@ -12,7 +12,8 @@ use crate::providers::StreamingChunk;
 use crate::providers::ChatRequest;
 use crate::providers::audio::{SpeechRequest, SpeechResponse, TranscriptionRequest, TranscriptionResponse};
 use crate::providers::decision::{DecisionRequest, DecisionResponse};
-use crate::providers::image::{ImageGenerationRequest, ImageResponse, ImageUploadRequest};
+use crate::providers::video::VideoCall;
+use crate::providers::image::{ImageGenerationRequest, MediaResponse, ImageUploadRequest};
 
 /// A monetary amount with an explicit currency unit.
 /// All amounts use the smallest indivisible unit of the currency:
@@ -203,17 +204,24 @@ pub trait Provider: Send + Sync {
     async fn image_generations(
         &self,
         request: &ImageGenerationRequest,
-    ) -> Result<ImageResponse, ProviderError> {
+    ) -> Result<MediaResponse, ProviderError> {
         let _ = request;
         Err(ProviderError::Unsupported(
             "This provider does not support image generation".to_string(),
         ))
     }
 
+    async fn videos(&self, call: &VideoCall) -> Result<MediaResponse, ProviderError> {
+        let _ = call;
+        Err(ProviderError::Unsupported(
+            "This provider does not support video generation".to_string(),
+        ))
+    }
+
     async fn image_uploads(
         &self,
         request: &ImageUploadRequest,
-    ) -> Result<ImageResponse, ProviderError> {
+    ) -> Result<MediaResponse, ProviderError> {
         let _ = request;
         Err(ProviderError::Unsupported(
             "This provider does not support image edits".to_string(),

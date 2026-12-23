@@ -37,6 +37,8 @@ mod types;
 mod usage;
 mod users;
 mod verifications;
+mod video_jobs;
+pub use video_jobs::VideoJobRecord;
 
 pub use approval::{APPROVED, PENDING, SUSPENDED};
 pub use anonymous::{random_hex, AccountInvoice, PublicInvoice};

@@ -297,6 +297,7 @@ See [AGENTS.md](AGENTS.md) for full design philosophy, theme system rules, and i
 - `POST /v1/audio/transcriptions` - Speech to text (multipart upload)
 - `POST /v1/audio/translations` - Speech to English text (multipart upload)
 - `POST /v1/audio/speech` - Text to speech, audio streamed back
+- `POST /v1/videos` - Video generation job; poll `GET /v1/videos/{id}`, download from `GET /v1/videos/{id}/content`
 - `POST /v1/systemone` - Decision models (Jev), also at `POST /api/alpha/decisions`
 
 ### Routing preferences

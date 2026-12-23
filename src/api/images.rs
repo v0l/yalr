@@ -13,7 +13,7 @@ use crate::api::modalities::require_modalities;
 use crate::api::shared::{check_model_access, error_body, metrics_user, router_error, HandlerError};
 use crate::auth::admin::AuthenticatedUser;
 use crate::providers::image::{
-    ImageFile, ImageGenerationRequest, ImageResponse, ImageUploadKind, ImageUploadRequest,
+    ImageFile, ImageGenerationRequest, MediaResponse, ImageUploadKind, ImageUploadRequest,
 };
 use crate::router::Modality;
 use crate::state::AppState;
@@ -25,7 +25,7 @@ fn bad_request(message: impl AsRef<str>) -> HandlerError {
     )
 }
 
-fn stream_response(metered: Metered, response: ImageResponse) -> Response {
+fn stream_response(metered: Metered, response: MediaResponse) -> Response {
     let tapped = metered.tap(response.content_type.clone(), response.stream);
     let body = axum::body::Body::from_stream(tapped);
     ([(header::CONTENT_TYPE, response.content_type)], body).into_response()

@@ -1,6 +1,7 @@
 pub mod audio;
 mod chunk;
 mod errors;
+mod video;
 pub mod decision;
 pub mod detector;
 pub mod engine;

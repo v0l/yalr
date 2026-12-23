@@ -88,9 +88,9 @@ impl Provider for Scripted {
     async fn image_generations(
         &self,
         _request: &crate::providers::image::ImageGenerationRequest,
-    ) -> Result<crate::providers::image::ImageResponse, ProviderError> {
+    ) -> Result<crate::providers::image::MediaResponse, ProviderError> {
         self.step()?;
-        Ok(crate::providers::image::ImageResponse {
+        Ok(crate::providers::image::MediaResponse {
             content_type: "application/json".into(),
             stream: Box::pin(futures::stream::iter(vec![Ok(bytes::Bytes::from_static(b"{}"))])),
         })

@@ -39,6 +39,8 @@ mod openai_audio;
 mod openai_decision;
 mod openai_image;
 mod openai_responses;
+mod openai_video;
+pub mod video;
 pub mod openrouter;
 pub mod request;
 pub mod response;

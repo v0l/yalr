@@ -82,6 +82,7 @@ mod approval_tenant_tests;
 mod abuse_tests;
 pub mod usage;
 pub mod users;
+pub mod videos;
 pub mod verification_view;
 pub mod handlers;
 pub mod server;

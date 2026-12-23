@@ -68,14 +68,14 @@ impl ImageUploadRequest {
     }
 }
 
-pub struct ImageResponse {
+pub struct MediaResponse {
     pub content_type: String,
     pub stream: BoxStream<'static, Result<Bytes, ProviderError>>,
 }
 
-impl std::fmt::Debug for ImageResponse {
+impl std::fmt::Debug for MediaResponse {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ImageResponse")
+        f.debug_struct("MediaResponse")
             .field("content_type", &self.content_type)
             .finish_non_exhaustive()
     }

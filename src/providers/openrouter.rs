@@ -322,14 +322,21 @@ impl Provider for OpenRouterProvider {
     async fn image_generations(
         &self,
         request: &crate::providers::image::ImageGenerationRequest,
-    ) -> Result<crate::providers::image::ImageResponse, ProviderError> {
+    ) -> Result<crate::providers::image::MediaResponse, ProviderError> {
         self.inner.image_generations(request).await
+    }
+
+    async fn videos(
+        &self,
+        call: &crate::providers::video::VideoCall,
+    ) -> Result<crate::providers::image::MediaResponse, ProviderError> {
+        self.inner.videos(call).await
     }
 
     async fn image_uploads(
         &self,
         request: &crate::providers::image::ImageUploadRequest,
-    ) -> Result<crate::providers::image::ImageResponse, ProviderError> {
+    ) -> Result<crate::providers::image::MediaResponse, ProviderError> {
         self.inner.image_uploads(request).await
     }
 

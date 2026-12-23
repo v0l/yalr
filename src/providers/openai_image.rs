@@ -1,6 +1,6 @@
 use futures::StreamExt;
 
-use super::image::{ImageGenerationRequest, ImageResponse, ImageUploadRequest};
+use super::image::{ImageGenerationRequest, MediaResponse, ImageUploadRequest};
 use super::openai_audio::{http_error, map_reqwest_error, retry_after_secs};
 use super::{OpenAiProvider, ProviderError};
 
@@ -8,16 +8,16 @@ impl OpenAiProvider {
     pub(crate) async fn image_generations(
         &self,
         request: &ImageGenerationRequest,
-    ) -> Result<ImageResponse, ProviderError> {
+    ) -> Result<MediaResponse, ProviderError> {
         let url = format!("{}/images/generations", self.base_url);
-        self.send_image_request(self.http_client.post(&url).json(request))
+        self.send_media_request(self.http_client.post(&url).json(request))
             .await
     }
 
     pub(crate) async fn image_uploads(
         &self,
         request: &ImageUploadRequest,
-    ) -> Result<ImageResponse, ProviderError> {
+    ) -> Result<MediaResponse, ProviderError> {
         let url = format!("{}{}", self.base_url, request.endpoint());
 
         let mut form = reqwest::multipart::Form::new().text("model", request.model.clone());
@@ -35,14 +35,14 @@ impl OpenAiProvider {
             form = form.part(file.field.clone(), part);
         }
 
-        self.send_image_request(self.http_client.post(&url).multipart(form))
+        self.send_media_request(self.http_client.post(&url).multipart(form))
             .await
     }
 
-    async fn send_image_request(
+    pub(super) async fn send_media_request(
         &self,
         mut req: reqwest::RequestBuilder,
-    ) -> Result<ImageResponse, ProviderError> {
+    ) -> Result<MediaResponse, ProviderError> {
         if !self.api_key.is_empty() {
             req = req.bearer_auth(&self.api_key);
         }
@@ -70,7 +70,7 @@ impl OpenAiProvider {
             .bytes_stream()
             .map(|chunk| chunk.map_err(map_reqwest_error));
 
-        Ok(ImageResponse {
+        Ok(MediaResponse {
             content_type,
             stream: Box::pin(stream),
         })
@@ -106,7 +106,7 @@ mod tests {
         }
     }
 
-    async fn collect(response: ImageResponse) -> Vec<u8> {
+    async fn collect(response: MediaResponse) -> Vec<u8> {
         let mut out = Vec::new();
         let mut stream = response.stream;
         while let Some(chunk) = stream.next().await {
