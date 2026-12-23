@@ -89,6 +89,7 @@ pub fn media_block(part: &Part) -> Result<Option<MediaBlock>, String> {
 }
 
 pub fn check_media(messages: &[ChatCompletionRequestMessage]) -> Result<(), ProviderError> {
+    super::video_parts::reject("Anthropic", messages)?;
     for message in messages {
         let ChatCompletionRequestMessage::User(user) = message else {
             continue;

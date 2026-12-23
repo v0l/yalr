@@ -859,7 +859,7 @@ impl Router {
         let mut failed: Vec<FailedAttempt> = Vec::new();
         let needed = request.input_modalities();
         let mut rounds = RetryRounds::new(self.transient_retry, self.metrics_store.emitter().clone())
-            .with_request_bytes(serde_json::to_vec(&request.messages).map_or(0, |v| v.len()));
+            .with_request_bytes(request.messages_bytes());
         let mut candidates = candidates;
 
         loop {
@@ -1109,7 +1109,7 @@ impl Router {
         let metrics_store = self.metrics_store.clone();
         let max_retries = self.max_retries;
         let mut rounds = RetryRounds::new(self.transient_retry, self.metrics_store.emitter().clone())
-            .with_request_bytes(serde_json::to_vec(&request.messages).map_or(0, |v| v.len()));
+            .with_request_bytes(request.messages_bytes());
         let mut candidates = candidates;
         let request = request.clone();
         let needed = request.input_modalities();

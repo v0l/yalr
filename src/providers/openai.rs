@@ -171,6 +171,8 @@ fn to_wire_value(request: &ChatRequest) -> Result<serde_json::Value, crate::prov
         }
     }
 
+    request.video_parts().restore(&mut value);
+
     let is_v4 = request
         .model
         .to_ascii_lowercase()

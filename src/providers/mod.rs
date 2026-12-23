@@ -42,6 +42,7 @@ mod openai_responses;
 pub mod openrouter;
 pub mod request;
 pub mod response;
+pub(crate) mod video_parts;
 pub mod anthropic;
 pub(crate) mod anthropic_media;
 pub(crate) mod anthropic_thinking;

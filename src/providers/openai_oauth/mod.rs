@@ -139,6 +139,7 @@ impl Provider for OpenAiOAuthProvider {
         &self,
         request: &ChatRequest,
     ) -> Result<BoxStream<'static, Result<StreamingChunk, ProviderError>>, ProviderError> {
+        crate::providers::video_parts::reject("ChatGPT", &request.messages)?;
         let body = build_request(request, true);
         let session_id = body
             .prompt_cache_key

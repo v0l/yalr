@@ -1,3 +1,4 @@
+use super::video_parts::VideoParts;
 use async_openai::types::chat::CreateChatCompletionRequest as ChatCompletionRequest;
 use serde::Deserialize;
 use serde_json::{Map, Value};
@@ -32,6 +33,7 @@ pub struct ChatRequest {
     /// Top-level request fields re-applied verbatim on the upstream wire.
     extra_fields: Map<String, Value>,
     body_defaults: Map<String, Value>,
+    video_parts: VideoParts,
     trace: Option<crate::request_log::Trace>,
     session_header: Option<String>,
     preference: Option<crate::router::preference::Preference>,
@@ -90,6 +92,7 @@ impl ChatRequest {
             }
         }
 
+        let video_parts = VideoParts::take(&mut value);
         let inner = ChatCompletionRequest::deserialize(&value)?;
 
         // Fields the typed parse consumed are re-serialized faithfully; every
@@ -123,6 +126,7 @@ impl ChatRequest {
             assistant_extras,
             extra_fields,
             body_defaults: Map::new(),
+            video_parts,
             trace: None,
             session_header: None,
             preference,
@@ -148,6 +152,9 @@ impl ChatRequest {
         use crate::router::Modality;
 
         let mut input = Vec::new();
+        if !self.video_parts.is_empty() {
+            input.push(Modality::Video);
+        }
         for message in &self.inner.messages {
             let ChatCompletionRequestMessage::User(user) = message else {
                 continue;
@@ -194,6 +201,14 @@ impl ChatRequest {
     pub fn inner(&self) -> &ChatCompletionRequest {
         &self.inner
     }
+
+    pub fn video_parts(&self) -> &VideoParts {
+        &self.video_parts
+    }
+
+    pub fn messages_bytes(&self) -> usize {
+        serde_json::to_vec(&self.inner.messages).map_or(0, |v| v.len()) + self.video_parts.bytes()
+    }
 }
 
 impl From<ChatCompletionRequest> for ChatRequest {
@@ -203,6 +218,7 @@ impl From<ChatCompletionRequest> for ChatRequest {
             assistant_extras: Vec::new(),
             extra_fields: Map::new(),
             body_defaults: Map::new(),
+            video_parts: VideoParts::default(),
             trace: None,
             session_header: None,
             preference: None,
