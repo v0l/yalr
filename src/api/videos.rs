@@ -84,6 +84,11 @@ pub async fn create(
     if let Err(e) = metered.admit().await {
         return Err(metered.reject(e));
     }
+    match billing::unconvertible_currency(&state, authenticated.user.id, &request.model).await {
+        Ok(None) => {}
+        Ok(Some(currency)) => return Err(metered.reject(no_rate(&request.model, &currency))),
+        Err(e) => return Err(metered.reject(internal(e))),
+    }
 
     let submitted = match state
         .config
@@ -141,6 +146,14 @@ fn job_error(error: RouterError, capability: &str) -> HandlerError {
         ),
         error => router_error(error, capability),
     }
+}
+
+fn no_rate(model: &str, currency: &str) -> HandlerError {
+    tracing::warn!(model, currency, "Refused a video job, no BTC exchange rate to bill it");
+    let message = format!(
+        "Video model '{model}' is priced in {currency}, but this server has no BTC exchange rate to bill its USD cost. It has to be priced in usd."
+    );
+    (StatusCode::BAD_REQUEST, error_body(&message, "billing_error"))
 }
 
 fn unbilled() -> HandlerError {

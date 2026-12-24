@@ -8,11 +8,13 @@ use wiremock::{Mock, MockServer, ResponseTemplate};
 use super::{app_state, send};
 use crate::api::server::build_app;
 use crate::api::videos::billing::sweep;
-use crate::config::{DefaultPricingConfig, GatewaySettings};
-use crate::db::{Database, NewApiKey, NewUser, UserType};
+use crate::config::{DefaultPricingConfig, GatewaySettings, LndSettings};
+use crate::db::{Database, NewApiKey, NewProvider, NewUser, UserType};
 use crate::payments::balance::BalanceService;
 use crate::payments::gateway::fake::{FakeGateway, WEBHOOK_SECRET};
 use crate::payments::gateway::{GatewaySecrets, GatewayService};
+use crate::payments::lnd::fake::FakeLnd;
+use crate::payments::lnd::LndService;
 use crate::payments::pricing::PricingResolver;
 use crate::payments::PaymentsState;
 use crate::state::AppState;
@@ -28,7 +30,18 @@ struct Harness {
     gateway: FakeGateway,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Node {
+    Gateway,
+    Lnd,
+    NoProvider,
+}
+
 async fn harness(currency: &str, btc_usd: Option<f64>, job: &str) -> Harness {
+    harness_on(Node::Gateway, currency, btc_usd, job).await
+}
+
+async fn harness_on(node: Node, currency: &str, btc_usd: Option<f64>, job: &str) -> Harness {
     let upstream = MockServer::start().await;
     Mock::given(method("POST"))
         .and(path("/videos"))
@@ -57,8 +70,12 @@ async fn harness(currency: &str, btc_usd: Option<f64>, job: &str) -> Harness {
         config: Default::default(),
         balance_service: balances,
         pricing_resolver: Arc::new(PricingResolver::new(shared.clone(), DefaultPricingConfig::default())),
-        gateway: Some(Arc::new(GatewayService::new(settings, secrets, shared).unwrap())),
-        lnd: None,
+        gateway: (node == Node::Gateway)
+            .then(|| Arc::new(GatewayService::new(settings, secrets, shared.clone()).unwrap())),
+        lnd: (node == Node::Lnd).then(|| {
+            let settings = LndSettings::new("https://lnd.test", "cert", "macaroon");
+            Arc::new(LndService::new(Arc::new(FakeLnd::default()), shared.clone(), settings))
+        }),
     };
     let (state, _) = app_state(&[("video", &upstream)], db, Some(payments)).await;
 
@@ -304,6 +321,73 @@ async fn the_bill_shows_in_the_api_key_usage() {
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     }
     panic!("video cost never reached the usage report");
+}
+
+async fn submit_status(h: &Harness) -> (StatusCode, String) {
+    let (status, _, body) = send(&h.app, KEY, "POST", "/v1/videos", r#"{"model":"veo","prompt":"waves"}"#).await;
+    (status, String::from_utf8_lossy(&body).into_owned())
+}
+
+async fn submitted_upstream(h: &Harness) -> usize {
+    h.upstream.received_requests().await.unwrap().iter().filter(|r| r.method == wiremock::http::Method::Post).count()
+}
+
+#[tokio::test]
+async fn a_job_that_cannot_be_converted_is_refused_before_it_is_submitted() {
+    for node in [Node::Lnd, Node::NoProvider] {
+        for currency in ["sats", "eur"] {
+            let h = harness_on(node, currency, None, COMPLETED).await;
+            let (status, body) = submit_status(&h).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{node:?} {currency}: {body}");
+            assert!(body.contains("no BTC exchange rate") && body.contains(currency), "{body}");
+            assert_eq!(submitted_upstream(&h).await, 0);
+            assert_eq!(h.spent(currency).await, 0);
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_provider_price_that_cannot_be_converted_is_refused() {
+    let h = harness_on(Node::Lnd, "usd", None, COMPLETED).await;
+    let base_url = h.upstream.uri();
+    h.state
+        .db
+        .create_provider(NewProvider { name: "video", slug: "video", base_url: &base_url, api_key: Some("k"), provider_type: None })
+        .await
+        .unwrap();
+    h.state
+        .db
+        .execute_raw(
+            "INSERT INTO model_pricing (model_name, is_advertised, currency, price_per_request_sats, provider_id) \
+             SELECT 'veo', 1, 'sats', 2, id FROM providers WHERE slug = 'video'",
+        )
+        .await
+        .unwrap();
+    let (status, body) = submit_status(&h).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+}
+
+#[tokio::test]
+async fn a_dollar_priced_model_is_billed_in_full_without_a_rate() {
+    for node in [Node::Lnd, Node::NoProvider] {
+        let h = harness_on(node, "usd", None, COMPLETED).await;
+        let id = h.submit().await;
+        assert_eq!(h.get(&format!("/v1/videos/{id}")).await, StatusCode::OK);
+        assert_eq!(h.spent("usd").await, 50_000 + 2, "{node:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_job_that_needs_no_conversion_is_accepted_without_a_rate() {
+    for change in [
+        "UPDATE model_pricing SET is_free = 1",
+        "UPDATE users SET is_admin = 1 WHERE username = 'buyer'",
+    ] {
+        let h = harness_on(Node::Lnd, "sats", None, COMPLETED).await;
+        h.state.db.execute_raw(change).await.unwrap();
+        let (status, body) = submit_status(&h).await;
+        assert_eq!(status, StatusCode::ACCEPTED, "{change}: {body}");
+    }
 }
 
 #[tokio::test]

@@ -3,6 +3,7 @@ use std::time::Duration;
 
 use crate::db::VideoJobRecord;
 use crate::payments::biller::{usd_to_units, Admission, BillingEngine, BillingError};
+use crate::payments::pricing::ResolvedPricing;
 use crate::payments::provider::ProviderKind;
 use crate::payments::PaymentsState;
 use crate::providers::video::{JobOutcome, VideoJob};
@@ -52,11 +53,7 @@ async fn charge(state: &AppState, record: &VideoJobRecord, reported: Option<f64>
     if state.db.is_billing_exempt(record.user_id).await? {
         return free().await;
     }
-    let provider = state.db.get_provider_by_slug(&record.provider_slug).await?;
-    let pricing = payments
-        .pricing_resolver
-        .resolve_served(&record.model, provider.as_ref().map(|p| p.name.as_str()))
-        .await;
+    let pricing = served_pricing(state, payments, &record.model, &record.provider_slug).await?;
     if pricing.is_free {
         return free().await;
     }
@@ -74,6 +71,33 @@ async fn charge(state: &AppState, record: &VideoJobRecord, reported: Option<f64>
     };
     let settlement = engine.settlement(&admission, &pricing, cost.saturating_add(pricing.request_units()));
     Ok(state.db.settle_video_job(&record.id, Some(settlement)).await?.map(|settled| settled.debited))
+}
+
+async fn served_pricing(
+    state: &AppState,
+    payments: &PaymentsState,
+    model: &str,
+    provider_slug: &str,
+) -> Result<ResolvedPricing, sqlx::Error> {
+    let provider = state.db.get_provider_by_slug(provider_slug).await?;
+    Ok(payments.pricing_resolver.resolve_served(model, provider.as_ref().map(|p| p.name.as_str())).await)
+}
+
+pub async fn unconvertible_currency(state: &AppState, user_id: i64, model: &str) -> Result<Option<String>, sqlx::Error> {
+    let Some(payments) = &state.payments_state else {
+        return Ok(None);
+    };
+    if payments.provider().is_some_and(|s| s.kind() == ProviderKind::Gateway) || state.db.is_billing_exempt(user_id).await? {
+        return Ok(None);
+    }
+    for (provider, _) in state.config.router.candidate_backends(model).await {
+        let pricing = served_pricing(state, payments, model, provider.slug()).await?;
+        let converts = usd_to_units(0.0, &pricing.currency, None, None).is_some();
+        if !pricing.is_free && pricing.owner_user_id.is_none() && !converts {
+            return Ok(Some(pricing.currency));
+        }
+    }
+    Ok(None)
 }
 
 pub async fn poll(state: &AppState, record: &VideoJobRecord) -> Result<VideoJob, RouterError> {
