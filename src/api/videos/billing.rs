@@ -4,7 +4,6 @@ use std::time::Duration;
 use crate::db::VideoJobRecord;
 use crate::payments::biller::{usd_to_units, Admission, BillingEngine, BillingError};
 use crate::payments::pricing::ResolvedPricing;
-use crate::payments::provider::ProviderKind;
 use crate::payments::PaymentsState;
 use crate::providers::video::{JobOutcome, VideoJob};
 use crate::router::engine::RouterError;
@@ -87,7 +86,7 @@ pub async fn unconvertible_currency(state: &AppState, user_id: i64, model: &str)
     let Some(payments) = &state.payments_state else {
         return Ok(None);
     };
-    if payments.provider().is_some_and(|s| s.kind() == ProviderKind::Gateway) || state.db.is_billing_exempt(user_id).await? {
+    if state.db.is_billing_exempt(user_id).await? || payments.btc_rates().is_some() {
         return Ok(None);
     }
     for (provider, _) in state.config.router.candidate_backends(model).await {
@@ -116,16 +115,14 @@ async fn converted(payments: &PaymentsState, cost_usd: f64, currency: &str) -> R
     if let Some(units) = usd_to_units(cost_usd, currency, None, None) {
         return Ok(units);
     }
-    let source = payments.provider();
-    let (btc_usd, btc_local) = match &source {
-        Some(source) => (source.btc_rate("USD").await, source.btc_rate(&currency.to_ascii_uppercase()).await),
+    let rates = payments.btc_rates();
+    let (btc_usd, btc_local) = match &rates {
+        Some(rates) => (rates.btc_rate("USD").await, rates.btc_rate(&currency.to_ascii_uppercase()).await),
         None => (None, None),
     };
     match usd_to_units(cost_usd, currency, btc_usd, btc_local) {
         Some(units) => Ok(units),
-        None if source.is_some_and(|s| s.kind() == ProviderKind::Gateway) => {
-            Err(SettleError::NoRate(currency.to_string()))
-        }
+        None if rates.is_some() => Err(SettleError::NoRate(currency.to_string())),
         None => {
             tracing::error!(currency, cost_usd, "No BTC rate source, video job billed at the request price only");
             Ok(0)

@@ -64,7 +64,10 @@ impl PaymentProvider for GatewayService {
         }
         Err(last)
     }
+}
 
+#[async_trait]
+impl crate::payments::rates::BtcRates for GatewayService {
     async fn btc_rate(&self, currency: &str) -> Option<f64> {
         GatewayService::btc_rate(self, currency).await
     }

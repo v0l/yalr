@@ -181,6 +181,7 @@ async fn serve_billed(upstream: &str) -> Billed {
         pricing_resolver: Arc::new(PricingResolver::new(db.clone(), DefaultPricingConfig::default())),
         gateway: None,
         lnd: None,
+        rates: None,
     };
     let state = Arc::new(AppState {
         config: crate::config::AppConfig {

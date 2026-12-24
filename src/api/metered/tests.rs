@@ -36,6 +36,7 @@ async fn harness(model: &str) -> Harness {
         pricing_resolver: Arc::new(PricingResolver::new(db.clone(), DefaultPricingConfig::default())),
         gateway: None,
         lnd: None,
+        rates: None,
     };
     let state = Arc::new(AppState {
         config: AppConfig {

@@ -34,6 +34,7 @@ struct Harness {
 enum Node {
     Gateway,
     Lnd,
+    LndWithGatewayRate,
     NoProvider,
 }
 
@@ -66,16 +67,19 @@ async fn harness_on(node: Node, currency: &str, btc_usd: Option<f64>, job: &str)
     let settings = GatewaySettings { url: gateway.url.clone(), sandbox: true, ..Default::default() };
     let secrets = GatewaySecrets { api_key: "pgw_test".into(), webhook_secret: WEBHOOK_SECRET.into() };
     let balances = Arc::new(BalanceService::new(shared.clone()));
+    let rates_service = (node == Node::Gateway || node == Node::LndWithGatewayRate).then(|| {
+        Arc::new(GatewayService::new(settings, secrets, shared.clone()).unwrap())
+    });
     let payments = PaymentsState {
         config: Default::default(),
         balance_service: balances,
         pricing_resolver: Arc::new(PricingResolver::new(shared.clone(), DefaultPricingConfig::default())),
-        gateway: (node == Node::Gateway)
-            .then(|| Arc::new(GatewayService::new(settings, secrets, shared.clone()).unwrap())),
-        lnd: (node == Node::Lnd).then(|| {
+        gateway: rates_service.clone().filter(|_| node == Node::Gateway),
+        lnd: (node == Node::Lnd || node == Node::LndWithGatewayRate).then(|| {
             let settings = LndSettings::new("https://lnd.test", "cert", "macaroon");
             Arc::new(LndService::new(Arc::new(FakeLnd::default()), shared.clone(), settings))
         }),
+        rates: rates_service.map(|service| service as Arc<dyn crate::payments::rates::BtcRates>),
     };
     let (state, _) = app_state(&[("video", &upstream)], db, Some(payments)).await;
 
@@ -330,6 +334,33 @@ async fn submit_status(h: &Harness) -> (StatusCode, String) {
 
 async fn submitted_upstream(h: &Harness) -> usize {
     h.upstream.received_requests().await.unwrap().iter().filter(|r| r.method == wiremock::http::Method::Post).count()
+}
+
+#[tokio::test]
+async fn an_lnd_node_with_a_gateway_bills_a_sats_priced_job_at_the_gateway_rate() {
+    let h = harness_on(Node::LndWithGatewayRate, "sats", Some(100_000.0), COMPLETED).await;
+    let id = h.submit().await;
+    assert_eq!(h.get(&format!("/v1/videos/{id}")).await, StatusCode::OK);
+    assert_eq!(h.spent("sats").await, HALF_DOLLAR_MSAT);
+}
+
+#[tokio::test]
+async fn an_lnd_node_with_a_gateway_bills_a_euro_priced_job_at_the_gateway_rate() {
+    let h = harness_on(Node::LndWithGatewayRate, "eur", Some(100_000.0), COMPLETED).await;
+    let id = h.submit().await;
+    assert_eq!(h.get(&format!("/v1/videos/{id}")).await, StatusCode::OK);
+    assert_eq!(h.spent("eur").await, 45_000 + 2);
+}
+
+#[tokio::test]
+async fn an_lnd_node_with_a_gateway_waits_for_the_rate_before_billing_sats() {
+    let h = harness_on(Node::LndWithGatewayRate, "sats", None, COMPLETED).await;
+    let id = h.submit().await;
+    assert_eq!(h.get(&format!("/v1/videos/{id}")).await, StatusCode::OK);
+    assert_eq!(h.spent("sats").await, 0);
+    h.gateway.state.lock().unwrap().btc_usd = Some(100_000.0);
+    sweep(&h.state).await;
+    assert_eq!(h.spent("sats").await, HALF_DOLLAR_MSAT);
 }
 
 #[tokio::test]

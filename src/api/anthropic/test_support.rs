@@ -34,6 +34,7 @@ pub async fn serve(upstream: Option<&str>, billed: bool) -> Fixture {
             pricing_resolver: Arc::new(PricingResolver::new(db.clone(), DefaultPricingConfig::default())),
             gateway: None,
             lnd: None,
+            rates: None,
         })
     });
     let state = Arc::new(AppState {

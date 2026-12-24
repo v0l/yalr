@@ -186,7 +186,7 @@ impl PublicPricing {
 }
 
 async fn usd_per_btc(state: &AppState) -> Option<f64> {
-    state.payments_state.as_ref()?.provider()?.btc_rate("USD").await
+    state.payments_state.as_ref()?.btc_rate("USD").await
 }
 
 pub async fn public_model_list(state: &std::sync::Arc<AppState>) -> Vec<PublicModel> {

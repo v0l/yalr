@@ -45,16 +45,24 @@ async fn build_tenancy(
             config: Default::default(),
             balance_service: Arc::new(crate::payments::balance::BalanceService::new(db.clone())),
             pricing_resolver: Arc::new(crate::payments::pricing::PricingResolver::new(db.clone(), d)),
-            gateway: gateway.map(|settings| {
+            gateway: gateway.as_ref().map(|settings| {
+                let secrets = crate::payments::gateway::GatewaySecrets {
+                    api_key: "pgw_test".into(),
+                    webhook_secret: crate::payments::gateway::fake::WEBHOOK_SECRET.into(),
+                };
+                Arc::new(crate::payments::gateway::GatewayService::new(settings.clone(), secrets, db.clone()).unwrap())
+            }),
+            lnd: lnd.map(|node| {
+                let settings = crate::config::LndSettings::new("https://lnd.test", "cert", "macaroon");
+                Arc::new(crate::payments::lnd::LndService::new(node, db.clone(), settings))
+            }),
+            rates: gateway.map(|settings| {
                 let secrets = crate::payments::gateway::GatewaySecrets {
                     api_key: "pgw_test".into(),
                     webhook_secret: crate::payments::gateway::fake::WEBHOOK_SECRET.into(),
                 };
                 Arc::new(crate::payments::gateway::GatewayService::new(settings, secrets, db.clone()).unwrap())
-            }),
-            lnd: lnd.map(|node| {
-                let settings = crate::config::LndSettings::new("https://lnd.test", "cert", "macaroon");
-                Arc::new(crate::payments::lnd::LndService::new(node, db.clone(), settings))
+                    as Arc<dyn crate::payments::rates::BtcRates>
             }),
         })
     });
