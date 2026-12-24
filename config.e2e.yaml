@@ -28,3 +28,4 @@ payments:
     url: "https://lnd-alice:10009"
     tls_cert_path: "/lnd-data/tls.cert"
     macaroon_path: "/lnd-data/data/chain/bitcoin/regtest/admin.macaroon"
+    network: "regtest"

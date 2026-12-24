@@ -1,7 +1,8 @@
 // ── E2E Test Suite ──────────────────────────
-// YALR against the payment gateway sandbox (regtest Lightning).
+// YALR on the local regtest stack (docker-compose.e2e.yaml: bitcoind, LND Alice and Bob).
 // Every test skips when nothing listens on :3099.
-// Paying an invoice also needs GATEWAY_SANDBOX_ADMIN_TOKEN (and optionally GATEWAY_SANDBOX_URL).
+// Paying an invoice is done by LND Bob in docker-compose.e2e.yaml, or by the payment
+// gateway sandbox when GATEWAY_SANDBOX_ADMIN_TOKEN (and optionally GATEWAY_SANDBOX_URL) is set.
 // Run with: cargo test --test e2e_tests -- --nocapture --test-threads=1
 
 use reqwest::{Client, StatusCode};
@@ -16,6 +17,7 @@ use tokio::sync::Mutex;
 const YALR_URL: &str = "http://localhost:3099";
 const MOCK_LLM_URL: &str = "http://localhost:4004";
 const _MOCK_LLM_DOCKER_URL: &str = "http://mock-llm:4000";
+const COMPOSE_FILE: &str = "docker-compose.e2e.yaml";
 
 // ── Globals ────────────────────────────────
 
@@ -143,11 +145,34 @@ async fn setup_admin() -> (String, i64) {
     (token, uid)
 }
 
-async fn pay_bolt11(bolt11: &str) {
-    let url = std::env::var("GATEWAY_SANDBOX_URL").unwrap_or_else(|_| "https://pay-sandbox.apexstrata.ie".into());
-    let admin = std::env::var("GATEWAY_SANDBOX_ADMIN_TOKEN").expect("GATEWAY_SANDBOX_ADMIN_TOKEN");
-    let r = client().post(&format!("{url}/sandbox/api/pay-invoice")).bearer_auth(admin).json(&json!({"bolt11": bolt11})).send().await.unwrap();
-    assert!(r.status().is_success(), "sandbox payer failed: {}", r.text().await.unwrap_or_default());
+async fn pay_bolt11(bolt11: &str) -> Result<(), String> {
+    if let Ok(admin) = std::env::var("GATEWAY_SANDBOX_ADMIN_TOKEN") {
+        let url = std::env::var("GATEWAY_SANDBOX_URL").unwrap_or_else(|_| "https://pay-sandbox.apexstrata.ie".into());
+        let r = client()
+            .post(&format!("{url}/sandbox/api/pay-invoice"))
+            .bearer_auth(admin)
+            .json(&json!({"bolt11": bolt11}))
+            .send()
+            .await
+            .map_err(|e| format!("sandbox payer failed: {e}"))?;
+        if !r.status().is_success() {
+            return Err(format!("sandbox payer failed: {}", r.text().await.unwrap_or_default()));
+        }
+        return Ok(());
+    }
+    let out = tokio::process::Command::new("docker")
+        .args(["compose", "-f", COMPOSE_FILE, "exec", "-T", "lnd-bob", "lncli", "--network=regtest", "payinvoice", "--force", bolt11])
+        .output()
+        .await
+        .map_err(|e| format!("could not run docker compose: {e}"))?;
+    if !out.status.success() {
+        return Err(format!(
+            "lnd bob payinvoice failed: {}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        ));
+    }
+    Ok(())
 }
 
 async fn wait_invoice_paid(token: &str, payment_hash: &str, secs: u64) -> bool {
@@ -419,14 +444,10 @@ async fn test_model_pricing() {
 #[tokio::test]
 async fn test_ln_invoice_payment() {
     if !stack_up().await { return; }
-    if std::env::var("GATEWAY_SANDBOX_ADMIN_TOKEN").is_err() {
-        skip("GATEWAY_SANDBOX_ADMIN_TOKEN is not set, nothing can pay the invoice");
-        return;
-    }
     let (at, _) = setup_admin().await;
     let a = client_auth(&at);
     if yalr_info(&at).await["payments"]["enabled"] != true {
-        skip("the server has no Lightning provider, set GATEWAY_API_KEY and GATEWAY_WEBHOOK_SECRET on it");
+        skip("the server has no payment provider, check payments.lnd in config.e2e.yaml");
         return;
     }
 
@@ -448,7 +469,7 @@ async fn test_ln_invoice_payment() {
     let st: Value = ua.get(&format!("{}/lightning/invoice/{}/status", YALR_URL, ph)).send().await.unwrap().json().await.unwrap();
     assert_eq!(st["status"], "pending");
 
-    pay_bolt11(&bolt11).await;
+    pay_bolt11(&bolt11).await.expect("pay failed");
 
     assert!(wait_invoice_paid(&ut, &ph, 60).await, "invoice not settled");
     assert!(wait_balance(&ut, 1_000_000, 60).await, "balance not credited");
@@ -738,7 +759,7 @@ async fn test_multi_ln() {
         let inv: Value = ua.post(&format!("{}/lightning/invoice", YALR_URL)).json(&json!({"amount_sats":amt,"memo":"e2e"})).send().await.unwrap().json().await.unwrap();
         let bolt11 = inv["instruction"]["bolt11"].as_str().unwrap().to_string();
         let ph = inv["instruction"]["payment_hash"].as_str().unwrap().to_string();
-        pay_bolt11(&bolt11).await;
+        pay_bolt11(&bolt11).await.expect("pay failed");
         wait_invoice_paid(&ut, &ph, 30).await;
         total += (amt as i64) * 1000;
     }

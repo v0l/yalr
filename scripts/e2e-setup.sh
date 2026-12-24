@@ -56,24 +56,33 @@ lncli_bob walletbalance
 echo "=== E2E Setup: Opening Bob → Alice channel ==="
 # Bob connects to Alice
 ALICE_PUBKEY=$(lncli_alice getinfo | jq -r '.identity_pubkey')
-ALICE_PORT="10009"
+ALICE_PORT="9735"
 echo "Alice pubkey: $ALICE_PUBKEY"
 
 # Connect Bob to Alice
-lncli_bob connect "${ALICE_PUBKEY}@lnd-alice:${ALICE_PORT}" 2>/dev/null || true
+for _ in $(seq 1 30); do
+    lncli_bob connect "${ALICE_PUBKEY}@lnd-alice:${ALICE_PORT}" >/dev/null 2>&1 && break
+    lncli_bob listpeers | grep -q "$ALICE_PUBKEY" && break
+    sleep 1
+done
 
-# Open a 1M sat channel from Bob to Alice 
+# Open a 1M sat channel from Bob to Alice
 # (large enough for multiple test payments)
-lncli_bob openchannel \
-  --node_key="$ALICE_PUBKEY" \
-  --local_amt=1000000 \
-  --sat_per_vbyte=1 2>/dev/null || true
-
-sleep 2
+for _ in $(seq 1 15); do
+    lncli_bob openchannel \
+      --node_key="$ALICE_PUBKEY" \
+      --local_amt=1000000 \
+      --sat_per_vbyte=1 >/dev/null 2>&1 && break
+    sleep 2
+done
 
 # Mine blocks to confirm the channel
 bc generatetoaddress 6 "$ADDR"
-sleep 5
+for _ in $(seq 1 60); do
+    lncli_alice listchannels | grep -q '"active": *true' && break
+    bc generatetoaddress 1 "$ADDR" >/dev/null
+    sleep 1
+done
 
 echo "=== E2E Setup: Checking channel status ==="
 echo "Alice channels:"

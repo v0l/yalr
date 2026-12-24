@@ -12,6 +12,7 @@ RUN apt-get update && \
 
 # Copy manifests for dependency caching
 COPY Cargo.toml Cargo.lock ./
+COPY vendor ./vendor
 
 # Create dummy source
 RUN mkdir -p src/bin && \
@@ -29,6 +30,7 @@ RUN rm -f target/release/e2e-mock-llm
 # Copy actual source
 COPY src ./src
 COPY migrations ./migrations
+COPY migrations-sqlite ./migrations-sqlite
 
 # Rebuild with real source
 RUN cargo build --release --bin e2e-mock-llm
