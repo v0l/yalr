@@ -9,7 +9,7 @@ use std::sync::Arc;
 use crate::router::{Modality, ModelRuntimeInfo};
 
 /// Output modalities requested from OpenRouter's models listing.
-const MODEL_OUTPUT_MODALITIES: &str = "text,speech,transcription";
+const MODEL_OUTPUT_MODALITIES: &str = "text,speech,transcription,image,video";
 
 /// Response from OpenRouter's /v1/credits API endpoint
 #[derive(Debug, Clone, Deserialize)]
@@ -97,9 +97,8 @@ impl OpenRouterProvider {
     /// `Model` values, which have nowhere to carry voices, so serving a
     /// cached listing would leave the voice map empty forever.
     async fn fetch_models(&self) -> Result<Vec<Model>, ProviderError> {
-        // The default listing is text-output only, which hides every STT and
-        // TTS model, so ask for those output modalities explicitly. `all` would
-        // drag in image and video generation models we cannot route.
+        // The default listing is text-output only, which hides every media
+        // model, so ask for those output modalities explicitly.
         let models_url = format!(
             "{}/models?output_modalities={}",
             self.base_url.trim_end_matches('/'),
@@ -458,25 +457,37 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn list_models_asks_for_audio_output_modalities() {
-        use wiremock::matchers::{method, path, query_param};
-        use wiremock::{Mock, MockServer, ResponseTemplate};
+    async fn list_models_includes_every_output_kind_the_router_serves() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 
+        const SERVED: [(&str, &str); 5] = [
+            ("openai/gpt-4o", "text"),
+            ("openai/whisper-large-v3-turbo", "transcription"),
+            ("hexgrad/kokoro-82m", "speech"),
+            ("google/gemini-image", "image"),
+            ("google/veo", "video"),
+        ];
         let server = MockServer::start().await;
         Mock::given(method("GET"))
             .and(path("/models"))
-            .and(query_param("output_modalities", MODEL_OUTPUT_MODALITIES))
-            .respond_with(ResponseTemplate::new(200).set_body_raw(
-                r#"{"data":[{"id":"openai/whisper-large-v3-turbo"},{"id":"hexgrad/kokoro-82m"}]}"#,
-                "application/json",
-            ))
+            .respond_with(|request: &Request| {
+                let asked = request.url.query_pairs().find(|(k, _)| k == "output_modalities");
+                let asked = asked.map_or_else(|| "text".to_string(), |(_, v)| v.into_owned());
+                let data: Vec<String> = SERVED
+                    .iter()
+                    .filter(|(_, output)| asked.split(',').any(|a| a == *output))
+                    .map(|(id, _)| format!(r#"{{"id":"{id}"}}"#))
+                    .collect();
+                ResponseTemplate::new(200).set_body_raw(format!(r#"{{"data":[{}]}}"#, data.join(",")), "application/json")
+            })
             .mount(&server)
             .await;
 
         let provider = OpenRouterProvider::new("OpenRouter", None, &server.uri(), Some("key"));
         let models = provider.list_models().await.unwrap();
         let ids: Vec<&str> = models.iter().map(|m| m.id.as_str()).collect();
-        assert_eq!(ids, ["openai/whisper-large-v3-turbo", "hexgrad/kokoro-82m"]);
+        assert_eq!(ids, SERVED.map(|(id, _)| id));
     }
 
     #[tokio::test]
