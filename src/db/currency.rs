@@ -240,22 +240,29 @@ impl Database {
     }
 
     pub async fn settle_usage(&self, s: Settlement<'_>) -> Result<Settled, sqlx::Error> {
+        let mut tx = self.pool.begin().await?;
+        let settled = apply_usage(&mut tx, &s).await?;
+        tx.commit().await?;
+        Ok(settled)
+    }
+}
+
+pub(super) async fn apply_usage(tx: &mut Transaction<'_, MySql>, s: &Settlement<'_>) -> Result<Settled, sqlx::Error> {
         if s.amount <= 0 || s.owner_id == Some(s.consumer_id) {
             return Ok(Settled::default());
         }
-        let mut tx = self.pool.begin().await?;
         let debited = (s.amount - s.prefill_credit.clamp(0, s.amount)).max(0);
         if debited > 0 {
-            add(&mut tx, s.consumer_id, s.currency, -debited, 0).await?;
-            record(&mut tx, s.consumer_id, s.currency, -debited, "usage", s.reference_id, s.model).await?;
+            add(tx, s.consumer_id, s.currency, -debited, 0).await?;
+            record(tx, s.consumer_id, s.currency, -debited, "usage", s.reference_id, s.model).await?;
         }
         let mut settled = Settled { debited, ..Settled::default() };
         if let Some(owner) = s.owner_id {
             settled.fee = fee_for(s.amount, s.fee_ppm);
             settled.owner_credit = s.amount - settled.fee;
             if settled.owner_credit > 0 {
-                add(&mut tx, owner, s.currency, settled.owner_credit, 0).await?;
-                record(&mut tx, owner, s.currency, settled.owner_credit, "provider_earning", s.reference_id, s.model)
+                add(tx, owner, s.currency, settled.owner_credit, 0).await?;
+                record(tx, owner, s.currency, settled.owner_credit, "provider_earning", s.reference_id, s.model)
                     .await?;
             }
         }
@@ -268,8 +275,8 @@ impl Database {
                     reason: f.reason,
                 })
                 .ok();
-                add(&mut tx, owner, s.currency, -penalty, 0).await?;
-                record(&mut tx, owner, s.currency, -penalty, "failover_penalty", s.reference_id, metadata.as_deref())
+                add(tx, owner, s.currency, -penalty, 0).await?;
+                record(tx, owner, s.currency, -penalty, "failover_penalty", s.reference_id, metadata.as_deref())
                     .await?;
             }
             let applied = if f.failed_owner_id.is_some() { penalty } else { 0 };
@@ -288,14 +295,15 @@ impl Database {
             .bind(s.prefill_credit - applied)
             .bind(f.expected_cached_tokens as i64)
             .bind(f.reason)
-            .execute(&mut *tx)
+            .execute(&mut **tx)
             .await?;
             settled.penalty = applied;
             settled.platform_absorbed = s.prefill_credit - applied;
         }
-        tx.commit().await?;
         Ok(settled)
-    }
+}
+
+impl Database {
 
     pub async fn failover_penalty_totals(&self, since_ms: i64) -> Result<Vec<FailoverPenaltyTotal>, sqlx::Error> {
         sqlx::query_as::<_, FailoverPenaltyTotal>(

@@ -41,7 +41,15 @@ impl OpenAiProvider {
 
     pub(super) async fn send_media_request(
         &self,
+        req: reqwest::RequestBuilder,
+    ) -> Result<MediaResponse, ProviderError> {
+        self.send_classified(req, http_error).await
+    }
+
+    pub(super) async fn send_classified(
+        &self,
         mut req: reqwest::RequestBuilder,
+        classify: fn(reqwest::StatusCode, Option<u64>, String) -> ProviderError,
     ) -> Result<MediaResponse, ProviderError> {
         if !self.api_key.is_empty() {
             req = req.bearer_auth(&self.api_key);
@@ -59,7 +67,7 @@ impl OpenAiProvider {
 
         if !status.is_success() {
             let body = response.bytes().await.unwrap_or_default();
-            return Err(http_error(
+            return Err(classify(
                 status,
                 retry_after,
                 String::from_utf8_lossy(&body).to_string(),

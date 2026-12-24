@@ -1,3 +1,4 @@
+use super::currency::{self, Settled, Settlement};
 use super::Database;
 
 #[derive(Debug, Clone, sqlx::FromRow)]
@@ -41,27 +42,37 @@ impl Database {
             .await
     }
 
-    pub async fn unsettled_video_jobs(&self, max_age_secs: i64) -> Result<Vec<VideoJobRecord>, sqlx::Error> {
+    pub async fn unsettled_video_jobs(&self) -> Result<Vec<VideoJobRecord>, sqlx::Error> {
         sqlx::query_as::<_, VideoJobRecord>(&format!(
-            "SELECT {COLUMNS} FROM video_jobs WHERE settled_at IS NULL \
-             AND created_at >= CURRENT_TIMESTAMP(3) - INTERVAL ? SECOND ORDER BY created_at"
+            "SELECT {COLUMNS} FROM video_jobs WHERE settled_at IS NULL ORDER BY created_at"
         ))
-        .bind(max_age_secs)
         .fetch_all(&self.pool)
         .await
     }
 
-    pub async fn claim_video_job(&self, id: &str) -> Result<bool, sqlx::Error> {
-        let done = sqlx::query("UPDATE video_jobs SET settled_at = CURRENT_TIMESTAMP(3) WHERE id = ? AND settled_at IS NULL")
-            .bind(id)
-            .execute(&self.pool)
-            .await?;
-        Ok(done.rows_affected() == 1)
+    pub async fn close_video_job(&self, id: &str) -> Result<bool, sqlx::Error> {
+        self.settle_video_job(id, None).await.map(|settled| settled.is_some())
     }
 
-    pub async fn release_video_job(&self, id: &str) -> Result<(), sqlx::Error> {
-        sqlx::query("UPDATE video_jobs SET settled_at = NULL WHERE id = ?").bind(id).execute(&self.pool).await?;
-        Ok(())
+    pub async fn settle_video_job(
+        &self,
+        id: &str,
+        charge: Option<Settlement<'_>>,
+    ) -> Result<Option<Settled>, sqlx::Error> {
+        let mut tx = self.pool.begin().await?;
+        let claimed = sqlx::query("UPDATE video_jobs SET settled_at = CURRENT_TIMESTAMP(3) WHERE id = ? AND settled_at IS NULL")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        if claimed.rows_affected() != 1 {
+            return Ok(None);
+        }
+        let settled = match &charge {
+            Some(charge) => currency::apply_usage(&mut tx, charge).await?,
+            None => Settled::default(),
+        };
+        tx.commit().await?;
+        Ok(Some(settled))
     }
 
     pub async fn record_video_job_cost(

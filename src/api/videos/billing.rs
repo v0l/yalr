@@ -6,10 +6,11 @@ use crate::payments::biller::{usd_to_units, Admission, BillingEngine, BillingErr
 use crate::payments::provider::ProviderKind;
 use crate::payments::PaymentsState;
 use crate::providers::video::{JobOutcome, VideoJob};
+use crate::router::engine::RouterError;
+use crate::ProviderError;
 use crate::state::AppState;
 
 const SWEEP_EVERY: Duration = Duration::from_secs(30);
-const SWEEP_MAX_AGE_SECS: i64 = 2 * 24 * 60 * 60;
 
 #[derive(Debug, thiserror::Error)]
 pub enum SettleError {
@@ -25,35 +26,31 @@ pub async fn settle(state: &AppState, record: &VideoJobRecord, job: &VideoJob) -
     let reported = match job.outcome() {
         JobOutcome::Running => return Ok(()),
         JobOutcome::Failed => {
-            state.db.claim_video_job(&record.id).await?;
+            state.db.close_video_job(&record.id).await?;
             return Ok(());
         }
         JobOutcome::Completed { reported_cost_usd } => reported_cost_usd,
     };
-    if record.settled || !state.db.claim_video_job(&record.id).await? {
+    if record.settled {
         return Ok(());
     }
-    match charge(state, record, reported).await {
-        Ok(billed_msat) => {
-            tracing::info!(job = %record.id, model = %record.model, billed = billed_msat, reported_cost_usd = reported, "Video job billed");
-            if let Err(error) = state.db.record_video_job_cost(record, billed_msat, reported.unwrap_or(0.0)).await {
-                tracing::error!(%error, job = %record.id, "Failed to record video job cost");
-            }
-            Ok(())
-        }
-        Err(error) => {
-            state.db.release_video_job(&record.id).await?;
-            Err(error)
-        }
+    let Some(billed_msat) = charge(state, record, reported).await? else {
+        return Ok(());
+    };
+    tracing::info!(job = %record.id, model = %record.model, billed = billed_msat, reported_cost_usd = reported, "Video job billed");
+    if let Err(error) = state.db.record_video_job_cost(record, billed_msat, reported.unwrap_or(0.0)).await {
+        tracing::error!(%error, job = %record.id, "Failed to record video job cost");
     }
+    Ok(())
 }
 
-async fn charge(state: &AppState, record: &VideoJobRecord, reported: Option<f64>) -> Result<i64, SettleError> {
+async fn charge(state: &AppState, record: &VideoJobRecord, reported: Option<f64>) -> Result<Option<i64>, SettleError> {
+    let free = || async { Ok(state.db.close_video_job(&record.id).await?.then_some(0)) };
     let Some(payments) = &state.payments_state else {
-        return Ok(0);
+        return free().await;
     };
     if state.db.is_billing_exempt(record.user_id).await? {
-        return Ok(0);
+        return free().await;
     }
     let provider = state.db.get_provider_by_slug(&record.provider_slug).await?;
     let pricing = payments
@@ -61,7 +58,7 @@ async fn charge(state: &AppState, record: &VideoJobRecord, reported: Option<f64>
         .resolve_served(&record.model, provider.as_ref().map(|p| p.name.as_str()))
         .await;
     if pricing.is_free {
-        return Ok(0);
+        return free().await;
     }
     let cost = match reported.filter(|_| pricing.owner_user_id.is_none()) {
         Some(cost_usd) => converted(payments, cost_usd, &pricing.currency).await?,
@@ -75,7 +72,20 @@ async fn charge(state: &AppState, record: &VideoJobRecord, reported: Option<f64>
         model: record.model.clone(),
         is_free: false,
     };
-    Ok(engine.finalize_amount(&admission, &pricing, cost.saturating_add(pricing.request_units())).await?)
+    let settlement = engine.settlement(&admission, &pricing, cost.saturating_add(pricing.request_units()));
+    Ok(state.db.settle_video_job(&record.id, Some(settlement)).await?.map(|settled| settled.debited))
+}
+
+pub async fn poll(state: &AppState, record: &VideoJobRecord) -> Result<VideoJob, RouterError> {
+    let polled = state.config.router.video_status(&record.provider_slug, &record.upstream_id).await;
+    if let Err(error @ RouterError::ProviderError(ProviderError::NotFound(_))) = &polled {
+        match state.db.close_video_job(&record.id).await {
+            Ok(true) => tracing::warn!(%error, job = %record.id, provider = %record.provider_slug, "Video job no longer exists upstream, closed unbilled"),
+            Ok(false) => {}
+            Err(error) => tracing::error!(%error, job = %record.id, "Failed to close a vanished video job"),
+        }
+    }
+    polled
 }
 
 async fn converted(payments: &PaymentsState, cost_usd: f64, currency: &str) -> Result<i64, SettleError> {
@@ -100,7 +110,7 @@ async fn converted(payments: &PaymentsState, cost_usd: f64, currency: &str) -> R
 }
 
 pub async fn sweep(state: &AppState) {
-    let jobs = match state.db.unsettled_video_jobs(SWEEP_MAX_AGE_SECS).await {
+    let jobs = match state.db.unsettled_video_jobs().await {
         Ok(jobs) => jobs,
         Err(error) => {
             tracing::error!(%error, "Failed to list unbilled video jobs");
@@ -108,7 +118,7 @@ pub async fn sweep(state: &AppState) {
         }
     };
     for record in jobs {
-        match state.config.router.video_status(&record.provider_slug, &record.upstream_id).await {
+        match poll(state, &record).await {
             Ok(job) => {
                 if let Err(error) = settle(state, &record, &job).await {
                     tracing::error!(%error, job = %record.id, "Failed to bill video job");

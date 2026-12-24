@@ -171,7 +171,15 @@ impl BillingEngine {
             expected_cached_tokens: note.expected_cached,
             reason: &note.reason,
         });
-        let settled = self.settle(admission, &pricing, amount, credit, charge.filter(|_| credit > 0)).await?;
+        let settled = self
+            .balance_service
+            .settle(Settlement {
+                prefill_credit: credit,
+                failover: charge.filter(|_| credit > 0),
+                ..self.settlement(admission, &pricing, amount)
+            })
+            .await
+            .map_err(BillingError::Balance)?;
 
         tracing::info!(
             user_id = admission.user_id,
@@ -193,50 +201,23 @@ impl BillingEngine {
 }
 
 impl BillingEngine {
-    pub async fn finalize_amount(
+    pub fn settlement<'a>(
         &self,
-        admission: &Admission,
-        pricing: &crate::payments::pricing::ResolvedPricing,
+        admission: &'a Admission,
+        pricing: &'a crate::payments::pricing::ResolvedPricing,
         amount: i64,
-    ) -> Result<i64, BillingError> {
-        if pricing.is_free || amount <= 0 {
-            return Ok(0);
-        }
-        let settled = self.settle(admission, pricing, amount, 0, None).await?;
-        tracing::info!(
-            user_id = admission.user_id,
-            model = %admission.model,
-            currency = %pricing.currency,
+    ) -> Settlement<'a> {
+        Settlement {
+            consumer_id: admission.user_id,
+            owner_id: pricing.owner_user_id,
+            currency: &pricing.currency,
             amount,
-            owner_credit = settled.owner_credit,
-            fee = settled.fee,
-            "Charge finalized"
-        );
-        Ok(settled.debited)
-    }
-
-    async fn settle(
-        &self,
-        admission: &Admission,
-        pricing: &crate::payments::pricing::ResolvedPricing,
-        amount: i64,
-        prefill_credit: i64,
-        failover: Option<crate::db::FailoverCharge<'_>>,
-    ) -> Result<crate::db::Settled, BillingError> {
-        self.balance_service
-            .settle(Settlement {
-                consumer_id: admission.user_id,
-                owner_id: pricing.owner_user_id,
-                currency: &pricing.currency,
-                amount,
-                fee_ppm: self.fee_ppm,
-                reference_id: &admission.request_id,
-                model: Some(&admission.model),
-                prefill_credit,
-                failover,
-            })
-            .await
-            .map_err(BillingError::Balance)
+            fee_ppm: self.fee_ppm,
+            reference_id: &admission.request_id,
+            model: Some(&admission.model),
+            prefill_credit: 0,
+            failover: None,
+        }
     }
 
     async fn prefill_credit(

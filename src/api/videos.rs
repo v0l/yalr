@@ -15,7 +15,9 @@ use crate::api::shared::{check_model_access, error_body, metrics_user, router_er
 use crate::auth::admin::AuthenticatedUser;
 use crate::db::VideoJobRecord;
 use crate::providers::video::{VideoJob, VideoRequest};
+use crate::router::engine::RouterError;
 use crate::router::Modality;
+use crate::ProviderError;
 use crate::state::AppState;
 
 pub mod billing;
@@ -124,26 +126,39 @@ pub async fn status(
     headers: HeaderMap,
 ) -> Result<Json<VideoJob>, HandlerError> {
     let record = owned_job(&state, authenticated.user.id, &id).await?;
-    let job = state
-        .config
-        .router
-        .video_status(&record.provider_slug, &record.upstream_id)
-        .await
-        .map_err(|e| router_error(e, "video generation"))?;
-    settle_logged(&state, &record, &job).await;
+    let job = billing::poll(&state, &record).await.map_err(|e| job_error(e, "video generation"))?;
+    if settle_job(&state, &record, &job).await.is_err() {
+        tracing::warn!(job = %record.id, "Video job stays unbilled until a later poll");
+    }
     Ok(Json(point_at_router(job, &record.id, &headers)))
 }
 
-async fn settle_logged(state: &Arc<AppState>, record: &VideoJobRecord, job: &VideoJob) {
+fn job_error(error: RouterError, capability: &str) -> HandlerError {
+    match error {
+        RouterError::ProviderError(ProviderError::NotFound(_)) => (
+            StatusCode::NOT_FOUND,
+            error_body("The video job no longer exists upstream", "invalid_request_error"),
+        ),
+        error => router_error(error, capability),
+    }
+}
+
+fn unbilled() -> HandlerError {
+    (StatusCode::SERVICE_UNAVAILABLE, error_body("The video job cannot be billed yet, try again later", "billing_error"))
+}
+
+async fn settle_job(state: &Arc<AppState>, record: &VideoJobRecord, job: &VideoJob) -> Result<(), HandlerError> {
     let (state, record, job) = (state.clone(), record.clone(), job.clone());
     let settling = tokio::spawn(async move {
-        if let Err(error) = billing::settle(&state, &record, &job).await {
+        billing::settle(&state, &record, &job).await.map_err(|error| {
             tracing::error!(%error, job = %record.id, "Failed to bill video job");
-        }
+            unbilled()
+        })
     });
-    if let Err(error) = settling.await {
+    settling.await.unwrap_or_else(|error| {
         tracing::error!(%error, "Video billing task died");
-    }
+        Err(unbilled())
+    })
 }
 
 #[derive(serde::Deserialize)]
@@ -160,13 +175,8 @@ pub async fn content(
 ) -> Result<Response, HandlerError> {
     let record = owned_job(&state, authenticated.user.id, &id).await?;
     if !record.settled {
-        let job = state
-            .config
-            .router
-            .video_status(&record.provider_slug, &record.upstream_id)
-            .await
-            .map_err(|e| router_error(e, "video download"))?;
-        settle_logged(&state, &record, &job).await;
+        let job = billing::poll(&state, &record).await.map_err(|e| job_error(e, "video download"))?;
+        settle_job(&state, &record, &job).await?;
     }
     let video = state
         .config

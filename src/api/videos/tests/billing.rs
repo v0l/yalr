@@ -24,7 +24,7 @@ struct Harness {
     state: Arc<AppState>,
     app: axum::Router,
     buyer: i64,
-    _upstream: MockServer,
+    upstream: MockServer,
     gateway: FakeGateway,
 }
 
@@ -95,7 +95,7 @@ async fn harness(currency: &str, btc_usd: Option<f64>, job: &str) -> Harness {
         .unwrap();
     state.db.credit_currency(buyer, currency, FUNDS, "deposit", "seed", FUNDS).await.unwrap();
     let app = build_app(state.clone());
-    Harness { state, app, buyer, _upstream: upstream, gateway }
+    Harness { state, app, buyer, upstream, gateway }
 }
 
 impl Harness {
@@ -155,6 +155,80 @@ async fn downloading_without_polling_bills_once() {
         assert_eq!(h.get(&format!("/v1/videos/{id}/content")).await, StatusCode::OK);
         assert_eq!(h.spent("sats").await, HALF_DOLLAR_MSAT);
     }
+}
+
+#[tokio::test]
+async fn a_completed_video_is_not_served_until_it_is_billed() {
+    let h = harness("sats", None, COMPLETED).await;
+    let uri = format!("/v1/videos/{}/content", h.submit().await);
+    assert_eq!(h.get(&uri).await, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(h.spent("sats").await, 0);
+    h.gateway.state.lock().unwrap().btc_usd = Some(100_000.0);
+    assert_eq!(h.get(&uri).await, StatusCode::OK);
+    assert_eq!(h.spent("sats").await, HALF_DOLLAR_MSAT);
+}
+
+#[tokio::test]
+async fn a_download_during_a_failing_charge_is_not_served() {
+    let h = harness("sats", None, COMPLETED).await;
+    let uri = format!("/v1/videos/{}/content", h.submit().await);
+    h.gateway.state.lock().unwrap().rate_delay = Duration::from_secs(1);
+    let later = async {
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        h.get(&uri).await
+    };
+    let (first, second) = tokio::join!(h.get(&uri), later);
+    assert_eq!((first, second), (StatusCode::SERVICE_UNAVAILABLE, StatusCode::SERVICE_UNAVAILABLE));
+}
+
+#[tokio::test]
+async fn an_old_unbilled_job_is_still_swept() {
+    let h = harness("sats", Some(100_000.0), COMPLETED).await;
+    h.submit().await;
+    h.state.db.execute_raw("UPDATE video_jobs SET created_at = '2020-01-01'").await.unwrap();
+    sweep(&h.state).await;
+    assert_eq!(h.spent("sats").await, HALF_DOLLAR_MSAT);
+}
+
+async fn status_answers(h: &Harness, status: u16) {
+    h.upstream.reset().await;
+    Mock::given(method("GET"))
+        .and(path("/videos/up"))
+        .respond_with(ResponseTemplate::new(status))
+        .mount(&h.upstream)
+        .await;
+}
+
+#[tokio::test]
+async fn a_job_the_upstream_forgot_is_closed_unbilled() {
+    for status in [404, 410] {
+        let h = harness("sats", Some(100_000.0), COMPLETED).await;
+        h.submit().await;
+        status_answers(&h, status).await;
+        sweep(&h.state).await;
+        assert!(h.state.db.unsettled_video_jobs().await.unwrap().is_empty(), "{status}");
+        assert_eq!(h.spent("sats").await, 0);
+    }
+}
+
+#[tokio::test]
+async fn a_job_stays_open_while_the_upstream_cannot_answer() {
+    for status in [401, 405, 429, 500, 501, 503] {
+        let h = harness("sats", Some(100_000.0), COMPLETED).await;
+        h.submit().await;
+        status_answers(&h, status).await;
+        sweep(&h.state).await;
+        assert_eq!(h.state.db.unsettled_video_jobs().await.unwrap().len(), 1, "{status}");
+    }
+}
+
+#[tokio::test]
+async fn polling_a_forgotten_job_answers_not_found() {
+    let h = harness("sats", Some(100_000.0), COMPLETED).await;
+    let uri = format!("/v1/videos/{}", h.submit().await);
+    status_answers(&h, 404).await;
+    assert_eq!(h.get(&uri).await, StatusCode::NOT_FOUND);
+    assert!(h.state.db.unsettled_video_jobs().await.unwrap().is_empty());
 }
 
 #[tokio::test]
