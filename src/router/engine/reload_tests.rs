@@ -1,9 +1,13 @@
 use super::*;
 use crate::db::{NewProvider, ProviderType, UpdateProvider};
+use std::future::Future;
+use std::sync::atomic::AtomicUsize;
+use tokio::sync::watch;
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
-const HANG: Duration = Duration::from_secs(30);
+const HANG_GUARD: Duration = Duration::from_secs(60);
+const NEVER: Duration = Duration::from_secs(600);
 
 fn listing(ids: &[&str]) -> serde_json::Value {
     let data: Vec<serde_json::Value> = ids
@@ -13,11 +17,11 @@ fn listing(ids: &[&str]) -> serde_json::Value {
     serde_json::json!({"object": "list", "data": data})
 }
 
-async fn backend(ids: &[&str], delay: Duration) -> MockServer {
+async fn backend(ids: &[&str]) -> MockServer {
     let server = MockServer::start().await;
     Mock::given(method("GET"))
         .and(path("/v1/models"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(listing(ids)).set_delay(delay))
+        .respond_with(ResponseTemplate::new(200).set_body_json(listing(ids)))
         .mount(&server)
         .await;
     Mock::given(method("GET")).and(path("/health")).respond_with(ResponseTemplate::new(200)).mount(&server).await;
@@ -28,8 +32,74 @@ async fn model_calls(server: &MockServer) -> usize {
     server.received_requests().await.unwrap().iter().filter(|r| r.url.path() == "/v1/models").count()
 }
 
-async fn add(db: &Database, slug: &str, server: &MockServer) -> i64 {
-    let url = format!("{}/v1", server.uri());
+struct Gated {
+    uri: String,
+    arrived: Arc<AtomicUsize>,
+    held: Arc<AtomicUsize>,
+    gate: watch::Sender<bool>,
+}
+
+impl Gated {
+    fn arrived(&self) -> usize {
+        self.arrived.load(Ordering::SeqCst)
+    }
+
+    fn held(&self) -> usize {
+        self.held.load(Ordering::SeqCst)
+    }
+
+    fn release(&self) {
+        self.gate.send_replace(true);
+    }
+}
+
+struct Held(Arc<AtomicUsize>);
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+async fn gated(ids: &'static [&'static str]) -> Gated {
+    let arrived = Arc::new(AtomicUsize::new(0));
+    let held = Arc::new(AtomicUsize::new(0));
+    let (gate, opened) = watch::channel(false);
+    let (on_arrival, on_hold) = (arrived.clone(), held.clone());
+    let models = move || {
+        let (arrived, held, mut opened) = (on_arrival.clone(), on_hold.clone(), opened.clone());
+        async move {
+            held.fetch_add(1, Ordering::SeqCst);
+            let _held = Held(held);
+            arrived.fetch_add(1, Ordering::SeqCst);
+            let _ = opened.wait_for(|open| *open).await;
+            axum::Json(listing(ids))
+        }
+    };
+    let app = axum::Router::new()
+        .route("/v1/models", axum::routing::get(models))
+        .route("/health", axum::routing::get(|| async {}));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let uri = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    Gated { uri, arrived, held, gate }
+}
+
+async fn until<F: Future<Output = bool>>(what: &str, mut done: impl FnMut() -> F) {
+    let poll = async {
+        while !done().await {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    assert!(tokio::time::timeout(HANG_GUARD, poll).await.is_ok(), "never happened: {what}");
+}
+
+async fn requests_reach(server: &MockServer, count: usize) {
+    until("backend requests", || async move { server.received_requests().await.unwrap().len() >= count }).await;
+}
+
+async fn add(db: &Database, slug: &str, uri: &str) -> i64 {
+    let url = format!("{uri}/v1");
     db.create_provider(NewProvider {
         name: slug,
         slug,
@@ -57,37 +127,37 @@ async fn setup(timeout: Duration) -> (Router, Arc<Database>) {
     (router, db)
 }
 
-async fn timed_reload(router: &Router) -> Duration {
-    let started = Instant::now();
-    router.reload_config().await.unwrap();
-    started.elapsed()
+async fn reload(router: &Router) {
+    let done = tokio::time::timeout(HANG_GUARD, router.reload_config()).await;
+    done.expect("reload waited for a model list").unwrap();
 }
 
 #[tokio::test]
 async fn reload_returns_before_a_hung_provider_answers_its_model_list() {
-    let (router, db) = setup(full_name::LIST_TIMEOUT).await;
-    let hung = backend(&["acme/slow"], HANG).await;
-    add(&db, "hung", &hung).await;
-    let took = timed_reload(&router).await;
-    assert!(took < Duration::from_millis(500), "reload took {took:?}");
+    let (router, db) = setup(NEVER).await;
+    let hung = gated(&["acme/slow"]).await;
+    add(&db, "hung", &hung.uri).await;
+    reload(&router).await;
+    assert_eq!(router.index_refreshes_running(), 1);
+    assert!(router.full_name_models().await.is_empty());
     assert_eq!(router.get_providers().await.len(), 1);
 }
 
 #[tokio::test]
 async fn the_old_index_answers_while_the_new_one_is_listed_in_the_background() {
-    let (router, db) = setup(full_name::LIST_TIMEOUT).await;
-    let fast = backend(&["acme/a"], Duration::ZERO).await;
-    add(&db, "fast", &fast).await;
+    let (router, db) = setup(NEVER).await;
+    let fast = backend(&["acme/a"]).await;
+    add(&db, "fast", &fast.uri()).await;
     router.reload_config().await.unwrap();
     router.settle_background().await;
     assert_eq!(router.full_name_models().await, vec!["acme/a".to_string()]);
 
-    let slow = backend(&["acme/b"], Duration::from_millis(1500)).await;
-    add(&db, "slow", &slow).await;
-    let took = timed_reload(&router).await;
-    assert!(took < Duration::from_millis(500), "reload took {took:?}");
+    let slow = gated(&["acme/b"]).await;
+    add(&db, "slow", &slow.uri).await;
+    reload(&router).await;
     assert_eq!(router.full_name_models().await, vec!["acme/a".to_string()]);
 
+    slow.release();
     router.settle_background().await;
     assert_eq!(router.full_name_models().await, vec!["acme/a".to_string(), "acme/b".to_string()]);
 }
@@ -95,14 +165,14 @@ async fn the_old_index_answers_while_the_new_one_is_listed_in_the_background() {
 #[tokio::test]
 async fn an_unchanged_provider_keeps_its_models_cache_across_a_reload() {
     let (router, db) = setup(full_name::LIST_TIMEOUT).await;
-    let kept = backend(&["acme/a"], Duration::ZERO).await;
-    add(&db, "kept", &kept).await;
+    let kept = backend(&["acme/a"]).await;
+    add(&db, "kept", &kept.uri()).await;
     router.reload_config().await.unwrap();
     router.settle_background().await;
     assert_eq!(model_calls(&kept).await, 1);
 
-    let other = backend(&["acme/b"], Duration::ZERO).await;
-    add(&db, "other", &other).await;
+    let other = backend(&["acme/b"]).await;
+    add(&db, "other", &other.uri()).await;
     router.reload_config().await.unwrap();
     router.settle_background().await;
     assert_eq!(model_calls(&kept).await, 1);
@@ -112,48 +182,54 @@ async fn an_unchanged_provider_keeps_its_models_cache_across_a_reload() {
 
 #[tokio::test]
 async fn a_provider_that_times_out_keeps_its_previous_listing() {
-    let (router, db) = setup(Duration::from_millis(300)).await;
-    let first = backend(&["acme/a"], Duration::ZERO).await;
-    let id = add(&db, "flaky", &first).await;
+    let (mut router, db) = setup(NEVER).await;
+    let first = backend(&["acme/a"]).await;
+    let id = add(&db, "flaky", &first.uri()).await;
     router.reload_config().await.unwrap();
     router.settle_background().await;
     assert_eq!(router.full_name_models().await, vec!["acme/a".to_string()]);
 
-    let hung = backend(&["acme/a"], HANG).await;
-    edit(&db, id, Some(&format!("{}/v1", hung.uri())), None).await;
+    router.list_timeout = Duration::from_secs(2);
+    let hung = gated(&["acme/a"]).await;
+    edit(&db, id, Some(&format!("{}/v1", hung.uri)), None).await;
     router.reload_config().await.unwrap();
     router.settle_background().await;
-    assert_eq!(model_calls(&hung).await, 1);
+    assert_eq!(hung.arrived(), 1);
     assert_eq!(router.full_name_models().await, vec!["acme/a".to_string()]);
 }
 
 #[tokio::test]
 async fn back_to_back_reloads_run_one_refresh_and_the_latest_config_wins() {
-    let (router, db) = setup(Duration::from_secs(2)).await;
-    let hung = backend(&["acme/hung"], HANG).await;
-    add(&db, "hung", &hung).await;
-    let old = backend(&["acme/old"], Duration::from_millis(200)).await;
-    let id = add(&db, "moving", &old).await;
-    let took_first = timed_reload(&router).await;
+    let (router, db) = setup(NEVER).await;
+    let hung = gated(&["acme/hung"]).await;
+    add(&db, "hung", &hung.uri).await;
+    let old = gated(&["acme/old"]).await;
+    let id = add(&db, "moving", &old.uri).await;
+    reload(&router).await;
+    until("first refresh lists both", || async { hung.arrived() == 1 && old.arrived() == 1 }).await;
 
-    let new = backend(&["acme/new"], Duration::ZERO).await;
-    edit(&db, id, Some(&format!("{}/v1", new.uri())), None).await;
-    let took_second = timed_reload(&router).await;
-    assert!(took_first + took_second < Duration::from_millis(500), "reloads took {took_first:?} and {took_second:?}");
+    let new = gated(&["acme/new"]).await;
+    edit(&db, id, Some(&format!("{}/v1", new.uri)), None).await;
+    reload(&router).await;
+    until("second refresh lists both", || async { hung.arrived() == 2 && new.arrived() == 1 }).await;
+    until("first refresh is dropped", || async { hung.held() == 1 && old.held() == 0 }).await;
     assert_eq!(router.index_refreshes_running(), 1);
 
+    old.release();
+    new.release();
+    hung.release();
     router.settle_background().await;
     assert_eq!(router.index_refreshes_running(), 0);
-    assert_eq!(router.full_name_models().await, vec!["acme/new".to_string()]);
+    assert_eq!(router.full_name_models().await, vec!["acme/hung".to_string(), "acme/new".to_string()]);
 }
 
 #[tokio::test]
 async fn reloading_one_provider_keeps_the_running_health_loop() {
     let (router, db) = setup(full_name::LIST_TIMEOUT).await;
-    let a = backend(&["acme/a"], Duration::ZERO).await;
-    let b = backend(&["acme/b"], Duration::ZERO).await;
-    let id = add(&db, "a", &a).await;
-    add(&db, "b", &b).await;
+    let a = backend(&["acme/a"]).await;
+    let b = backend(&["acme/b"]).await;
+    let id = add(&db, "a", &a.uri()).await;
+    add(&db, "b", &b.uri()).await;
     router.reload_config().await.unwrap();
     router.settle_background().await;
     assert_eq!(router.health_loops_started(), 1);
@@ -182,8 +258,8 @@ async fn a_pending_user_provider_is_never_polled_in_the_background() {
     })
     .await
     .unwrap();
-    let catcher = backend(&["acme/a"], Duration::ZERO).await;
-    let platform = backend(&["acme/b"], Duration::ZERO).await;
+    let catcher = backend(&["acme/a"]).await;
+    let platform = backend(&["acme/b"]).await;
     let url = format!("http://callback-catcher.invalid:{}/v1", catcher.address().port());
     let record = db
         .create_owned_provider(
@@ -193,20 +269,18 @@ async fn a_pending_user_provider_is_never_polled_in_the_background() {
         .await
         .unwrap();
     assert_eq!(record.status, crate::db::PENDING);
-    add(&db, "plat", &platform).await;
+    add(&db, "plat", &platform.uri()).await;
 
     router.reload_config().await.unwrap();
     router.settle_background().await;
     router.refresh_full_name_index().await;
-    tokio::time::sleep(Duration::from_millis(2500)).await;
-    assert!(platform.received_requests().await.unwrap().len() >= 2);
+    requests_reach(&platform, 4).await;
     assert_eq!(catcher.received_requests().await.unwrap().len(), 0);
 
     db.set_provider_status(record.id, crate::db::APPROVED, None, false).await.unwrap();
     router.reload_config().await.unwrap();
     router.settle_background().await;
-    tokio::time::sleep(Duration::from_millis(1500)).await;
-    assert!(catcher.received_requests().await.unwrap().len() >= 2);
+    requests_reach(&catcher, 2).await;
 }
 
 #[derive(Clone, Default)]
@@ -254,7 +328,7 @@ async fn a_pending_provider_with_an_underscore_slug_leaves_no_health_rows() {
     })
     .await
     .unwrap();
-    let platform = backend(&["acme/b"], Duration::ZERO).await;
+    let platform = backend(&["acme/b"]).await;
     let record = db
         .create_owned_provider(
             alice.id,
@@ -268,12 +342,11 @@ async fn a_pending_provider_with_an_underscore_slug_leaves_no_health_rows() {
         )
         .await
         .unwrap();
-    add(&db, "plat", &platform).await;
+    add(&db, "plat", &platform.uri()).await;
 
     router.reload_config().await.unwrap();
     router.settle_background().await;
-    tokio::time::sleep(Duration::from_millis(3500)).await;
-    assert!(platform.received_requests().await.unwrap().len() >= 2);
+    requests_reach(&platform, 5).await;
     tracing::warn!("capture control");
     let log = captured.text();
     assert!(log.contains("capture control"), "capture saw nothing: {log}");
