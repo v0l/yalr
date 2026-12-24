@@ -1,10 +1,12 @@
 // ── E2E Test Suite ──────────────────────────
 // YALR against the payment gateway sandbox (regtest Lightning).
-// Needs GATEWAY_SANDBOX_URL and GATEWAY_SANDBOX_ADMIN_TOKEN for the payer node.
+// Every test skips when nothing listens on :3099.
+// Paying an invoice also needs GATEWAY_SANDBOX_ADMIN_TOKEN (and optionally GATEWAY_SANDBOX_URL).
 // Run with: cargo test --test e2e_tests -- --nocapture --test-threads=1
 
 use reqwest::{Client, StatusCode};
 use serde_json::{json, Value};
+use std::io::Write;
 use std::sync::OnceLock;
 use std::time::Duration;
 use tokio::sync::Mutex;
@@ -47,16 +49,30 @@ fn client_auth(token: &str) -> Client {
     Client::builder().timeout(Duration::from_secs(30)).default_headers(h).build().unwrap()
 }
 
-async fn wait_yalr() {
+fn skip(reason: &str) {
+    let test = std::thread::current().name().unwrap_or("e2e").to_string();
+    writeln!(std::io::stderr(), "SKIP {test}: {reason}").unwrap();
+}
+
+async fn stack_up() -> bool {
+    let addr = YALR_URL.trim_start_matches("http://");
+    if tokio::net::TcpStream::connect(addr).await.is_err() {
+        skip(&format!("no e2e stack listening on {addr}"));
+        return false;
+    }
     let c = client();
     for _ in 0..60 {
         if c.get(&format!("{}/api/health", YALR_URL)).send().await.map_or(false, |r| r.status().is_success()) {
             println!("YALR is healthy");
-            return;
+            return true;
         }
         tokio::time::sleep(Duration::from_secs(1)).await;
     }
     panic!("YALR not healthy");
+}
+
+async fn yalr_info(token: &str) -> Value {
+    client_auth(token).get(&format!("{}/v1/info", YALR_URL)).send().await.unwrap().json().await.unwrap()
 }
 
 async fn payments_enabled(token: &str) -> bool {
@@ -203,7 +219,7 @@ async fn setup_billing(token: &str) -> Option<(String, String)> {
 
 #[tokio::test]
 async fn test_health() {
-    wait_yalr().await;
+    if !stack_up().await { return; }
     let r = client().get(&format!("{}/api/health", YALR_URL)).send().await.unwrap();
     assert_eq!(r.status(), StatusCode::OK);
     println!("Health: OK");
@@ -215,7 +231,7 @@ async fn test_health() {
 
 #[tokio::test]
 async fn test_auth_flow() {
-    wait_yalr().await;
+    if !stack_up().await { return; }
     let (token, uid) = setup_admin().await;
     assert!(uid > 0 && !token.is_empty());
     let a = client_auth(&token);
@@ -231,7 +247,7 @@ async fn test_auth_flow() {
 
 #[tokio::test]
 async fn test_protected_routes() {
-    wait_yalr().await;
+    if !stack_up().await { return; }
     let c = client();
     for (method, path) in [("GET","/api/providers"),("GET","/api/metrics"),("GET","/api/users"),("GET","/v1/balance/info"),("POST","/api/routing-configs")] {
         let r = if method == "GET" { c.get(&format!("{}{}", YALR_URL, path)) } else { c.post(&format!("{}{}", YALR_URL, path)) }.send().await.unwrap();
@@ -246,7 +262,7 @@ async fn test_protected_routes() {
 
 #[tokio::test]
 async fn test_api_keys() {
-    wait_yalr().await;
+    if !stack_up().await { return; }
     let (t, _) = setup_admin().await;
     let a = client_auth(&t);
 
@@ -273,7 +289,7 @@ async fn test_api_keys() {
 
 #[tokio::test]
 async fn test_providers() {
-    wait_yalr().await;
+    if !stack_up().await { return; }
     let (t, _) = setup_admin().await;
     let a = client_auth(&t);
     let slug = uslug("ept");
@@ -293,7 +309,7 @@ async fn test_providers() {
 
 #[tokio::test]
 async fn test_provider_api_key() {
-    wait_yalr().await;
+    if !stack_up().await { return; }
     let (t, _) = setup_admin().await;
     let a = client_auth(&t);
     let slug = uslug("apk");
@@ -314,7 +330,7 @@ async fn test_provider_api_key() {
 
 #[tokio::test]
 async fn test_users() {
-    wait_yalr().await;
+    if !stack_up().await { return; }
     let (t, _) = setup_admin().await;
     let a = client_auth(&t);
     let username = uname("e2e-user");
@@ -344,7 +360,7 @@ async fn test_users() {
 
 #[tokio::test]
 async fn test_routing_config() {
-    wait_yalr().await;
+    if !stack_up().await { return; }
     let (t, _) = setup_admin().await;
     let a = client_auth(&t);
     let slug = uslug("rct");
@@ -378,7 +394,7 @@ async fn test_routing_config() {
 
 #[tokio::test]
 async fn test_model_pricing() {
-    wait_yalr().await;
+    if !stack_up().await { return; }
     let (t, _) = setup_admin().await;
     let a = client_auth(&t);
     let mn = uname("mp-test");
@@ -402,10 +418,17 @@ async fn test_model_pricing() {
 
 #[tokio::test]
 async fn test_ln_invoice_payment() {
-    wait_yalr().await;
+    if !stack_up().await { return; }
+    if std::env::var("GATEWAY_SANDBOX_ADMIN_TOKEN").is_err() {
+        skip("GATEWAY_SANDBOX_ADMIN_TOKEN is not set, nothing can pay the invoice");
+        return;
+    }
     let (at, _) = setup_admin().await;
     let a = client_auth(&at);
-    if !payments_enabled(&at).await { println!("SKIP"); return; }
+    if yalr_info(&at).await["payments"]["enabled"] != true {
+        skip("the server has no Lightning provider, set GATEWAY_API_KEY and GATEWAY_WEBHOOK_SECRET on it");
+        return;
+    }
 
     let username = uname("ln-user");
     let cr: Value = a.post(&format!("{}/api/users", YALR_URL)).json(&json!({"username":username,"password":"p","is_admin":false,"user_type":"internal"})).send().await.unwrap().json().await.unwrap();
@@ -443,7 +466,7 @@ async fn test_ln_invoice_payment() {
 
 #[tokio::test]
 async fn test_ln_refund() {
-    wait_yalr().await;
+    if !stack_up().await { return; }
     let (at, _) = setup_admin().await;
     let a = client_auth(&at);
     if !payments_enabled(&at).await { println!("SKIP"); return; }
@@ -477,7 +500,7 @@ async fn test_ln_refund() {
 
 #[tokio::test]
 async fn test_admin_payments() {
-    wait_yalr().await;
+    if !stack_up().await { return; }
     let (at, _) = setup_admin().await;
     let a = client_auth(&at);
     if !payments_enabled(&at).await { println!("SKIP"); return; }
@@ -520,7 +543,7 @@ async fn test_admin_payments() {
 
 #[tokio::test]
 async fn test_model_access() {
-    wait_yalr().await;
+    if !stack_up().await { return; }
     let (t, _) = setup_admin().await;
     let a = client_auth(&t);
 
@@ -557,7 +580,7 @@ async fn test_model_access() {
 
 #[tokio::test]
 async fn test_metrics() {
-    wait_yalr().await;
+    if !stack_up().await { return; }
     let (t, _) = setup_admin().await;
     let a = client_auth(&t);
 
@@ -575,14 +598,26 @@ async fn test_metrics() {
 
 #[tokio::test]
 async fn test_payments_disabled_info() {
-    wait_yalr().await;
+    if !stack_up().await { return; }
     let (t, _) = setup_admin().await;
     let a = client_auth(&t);
-    let info: Value = a.get(&format!("{}/v1/info", YALR_URL)).send().await.unwrap().json().await.unwrap();
-    if !info["payments"]["enabled"].as_bool().unwrap_or(false) {
-        for path in ["/v1/balance/info","/v1/balance/refund","/lightning/invoice"] {
-            let r = a.get(&format!("{}{}", YALR_URL, path)).send().await.unwrap();
-            assert_eq!(r.status(), StatusCode::NOT_FOUND);
+    let info = yalr_info(&t).await;
+    let lightning = info["payments"]["enabled"].as_bool().expect("payments.enabled");
+    let balance = a.get(&format!("{}/v1/balance/info", YALR_URL)).send().await.unwrap().status();
+    if lightning {
+        assert_eq!(info["payments"]["methods"], json!(["lightning"]));
+        assert_eq!(balance, StatusCode::OK);
+    } else {
+        assert_eq!(info["payments"]["methods"], json!([]));
+        let refusal = match balance {
+            StatusCode::OK => "Lightning payments not configured on this node",
+            StatusCode::NOT_FOUND => "Payments not enabled",
+            other => panic!("balance info answered {other}"),
+        };
+        for (path, body) in [("/v1/balance/refund", json!({"invoice":"lnbcrt1invalid"})), ("/lightning/invoice", json!({"amount_sats":1000}))] {
+            let r = a.post(&format!("{}{}", YALR_URL, path)).json(&body).send().await.unwrap();
+            assert_eq!(r.status(), StatusCode::NOT_FOUND, "{path}");
+            assert_eq!(r.json::<Value>().await.unwrap()["error"], refusal, "{path}");
         }
     }
     println!("Payments info: OK");
@@ -594,7 +629,7 @@ async fn test_payments_disabled_info() {
 
 #[tokio::test]
 async fn test_chat_billing() {
-    wait_yalr().await;
+    if !stack_up().await { return; }
     let (t, _) = setup_admin().await;
     let a = client_auth(&t);
 
@@ -644,7 +679,7 @@ async fn test_chat_billing() {
 
 #[tokio::test]
 async fn test_free_model() {
-    wait_yalr().await;
+    if !stack_up().await { return; }
     let (t, _) = setup_admin().await;
     let a = client_auth(&t);
 
@@ -685,7 +720,7 @@ async fn test_free_model() {
 #[tokio::test]
 #[ignore = "slow, needs LND"]
 async fn test_multi_ln() {
-    wait_yalr().await;
+    if !stack_up().await { return; }
     let (at, _) = setup_admin().await;
     let a = client_auth(&at);
     if !payments_enabled(&at).await { return; }

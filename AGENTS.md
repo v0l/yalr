@@ -15,8 +15,8 @@ cargo run --bin yalr-cli
 eval "$(scripts/test-db.sh)"
 
 # Run all tests (YALR_TEST_DATABASE_URL overrides mysql://root:root@127.0.0.1:3307)
-# (plain cargo test hangs on tests/e2e_tests.rs, which needs a live stack)
-cargo test --lib --bins --test router_tests --test metrics_tests
+# (tests/e2e_tests.rs prints SKIP when no stack listens on :3099)
+cargo test
 
 # Run library tests only
 cargo test --lib
