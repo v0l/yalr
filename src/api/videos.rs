@@ -18,6 +18,8 @@ use crate::providers::video::{VideoJob, VideoRequest};
 use crate::router::Modality;
 use crate::state::AppState;
 
+pub mod billing;
+
 const IMAGE_INPUT_FIELDS: &[&str] = &["frame_images", "input_references"];
 
 fn client_origin(headers: &HeaderMap) -> String {
@@ -100,6 +102,9 @@ pub async fn create(
         provider_slug: submitted.provider_slug,
         upstream_id: submitted.job.id.clone(),
         model: request.model.clone(),
+        api_key_id: authenticated.api_key.as_ref().map(|k| k.id),
+        request_id: metered.request_id().to_string(),
+        settled: false,
     };
     if let Err(e) = state.db.insert_video_job(&record).await {
         metered.fail(&e.to_string());
@@ -108,7 +113,7 @@ pub async fn create(
     tracing::info!(model = %record.model, job = %record.id, provider = %record.provider_slug, "Video job submitted");
 
     let job = point_at_router(submitted.job, &record.id, &headers);
-    metered.succeed(serde_json::to_vec(&job).unwrap_or_default(), None).await;
+    metered.accept(serde_json::to_vec(&job).unwrap_or_default()).await;
     Ok((StatusCode::ACCEPTED, Json(job)).into_response())
 }
 
@@ -125,7 +130,20 @@ pub async fn status(
         .video_status(&record.provider_slug, &record.upstream_id)
         .await
         .map_err(|e| router_error(e, "video generation"))?;
+    settle_logged(&state, &record, &job).await;
     Ok(Json(point_at_router(job, &record.id, &headers)))
+}
+
+async fn settle_logged(state: &Arc<AppState>, record: &VideoJobRecord, job: &VideoJob) {
+    let (state, record, job) = (state.clone(), record.clone(), job.clone());
+    let settling = tokio::spawn(async move {
+        if let Err(error) = billing::settle(&state, &record, &job).await {
+            tracing::error!(%error, job = %record.id, "Failed to bill video job");
+        }
+    });
+    if let Err(error) = settling.await {
+        tracing::error!(%error, "Video billing task died");
+    }
 }
 
 #[derive(serde::Deserialize)]
@@ -141,6 +159,15 @@ pub async fn content(
     Query(query): Query<ContentQuery>,
 ) -> Result<Response, HandlerError> {
     let record = owned_job(&state, authenticated.user.id, &id).await?;
+    if !record.settled {
+        let job = state
+            .config
+            .router
+            .video_status(&record.provider_slug, &record.upstream_id)
+            .await
+            .map_err(|e| router_error(e, "video download"))?;
+        settle_logged(&state, &record, &job).await;
+    }
     let video = state
         .config
         .router

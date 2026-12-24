@@ -4,7 +4,7 @@
 //! charged from the provider's usage afterwards and may take the balance below zero.
 
 use std::sync::Arc;
-use crate::db::Settlement;
+use crate::db::{milli_per_unit, Settlement, SATS};
 use crate::payments::balance::{BalanceService, BalanceError};
 use crate::payments::pricing::PricingResolver;
 
@@ -14,6 +14,17 @@ pub struct TokenUsage {
     pub completion_tokens: u32,
     pub cached_tokens: u32,
     pub cache_write_tokens: u32,
+}
+
+pub const SATS_PER_BTC: f64 = 100_000_000.0;
+
+pub fn usd_to_units(cost_usd: f64, currency: &str, btc_usd: Option<f64>, btc_local: Option<f64>) -> Option<i64> {
+    let units = match currency {
+        "usd" => cost_usd,
+        SATS => cost_usd / btc_usd? * SATS_PER_BTC,
+        _ => cost_usd / btc_usd? * btc_local?,
+    };
+    Some((units * milli_per_unit(currency) as f64 - 1e-6).ceil().max(0.0) as i64)
 }
 
 fn ceil_div(value: i64, divisor: i64) -> i64 {
@@ -160,21 +171,7 @@ impl BillingEngine {
             expected_cached_tokens: note.expected_cached,
             reason: &note.reason,
         });
-        let settled = self
-            .balance_service
-            .settle(Settlement {
-                consumer_id: admission.user_id,
-                owner_id: pricing.owner_user_id,
-                currency: &pricing.currency,
-                amount,
-                fee_ppm: self.fee_ppm,
-                reference_id: &admission.request_id,
-                model: Some(&admission.model),
-                prefill_credit: credit,
-                failover: charge.filter(|_| credit > 0),
-            })
-            .await
-            .map_err(BillingError::Balance)?;
+        let settled = self.settle(admission, &pricing, amount, credit, charge.filter(|_| credit > 0)).await?;
 
         tracing::info!(
             user_id = admission.user_id,
@@ -196,6 +193,52 @@ impl BillingEngine {
 }
 
 impl BillingEngine {
+    pub async fn finalize_amount(
+        &self,
+        admission: &Admission,
+        pricing: &crate::payments::pricing::ResolvedPricing,
+        amount: i64,
+    ) -> Result<i64, BillingError> {
+        if pricing.is_free || amount <= 0 {
+            return Ok(0);
+        }
+        let settled = self.settle(admission, pricing, amount, 0, None).await?;
+        tracing::info!(
+            user_id = admission.user_id,
+            model = %admission.model,
+            currency = %pricing.currency,
+            amount,
+            owner_credit = settled.owner_credit,
+            fee = settled.fee,
+            "Charge finalized"
+        );
+        Ok(settled.debited)
+    }
+
+    async fn settle(
+        &self,
+        admission: &Admission,
+        pricing: &crate::payments::pricing::ResolvedPricing,
+        amount: i64,
+        prefill_credit: i64,
+        failover: Option<crate::db::FailoverCharge<'_>>,
+    ) -> Result<crate::db::Settled, BillingError> {
+        self.balance_service
+            .settle(Settlement {
+                consumer_id: admission.user_id,
+                owner_id: pricing.owner_user_id,
+                currency: &pricing.currency,
+                amount,
+                fee_ppm: self.fee_ppm,
+                reference_id: &admission.request_id,
+                model: Some(&admission.model),
+                prefill_credit,
+                failover,
+            })
+            .await
+            .map_err(BillingError::Balance)
+    }
+
     async fn prefill_credit(
         &self,
         model: &str,

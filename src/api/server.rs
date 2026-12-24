@@ -139,6 +139,8 @@ pub async fn run_with_shutdown<F>(
         crate::payouts::service::PayoutService::from_state(&state).spawn_worker();
     }
 
+    crate::api::videos::billing::spawn_sweeper(state.clone());
+
     if let Some(discovery) = config.discovery_config.clone() {
         crate::discovery::spawn(discovery, state.clone());
     }

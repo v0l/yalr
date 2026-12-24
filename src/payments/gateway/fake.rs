@@ -33,6 +33,7 @@ pub struct FakeState {
     pub decline_charges: bool,
     pub requests: Vec<String>,
     pub btc_usd: Option<f64>,
+    pub rate_delay: std::time::Duration,
     pub rate_calls: usize,
 }
 
@@ -107,6 +108,8 @@ async fn get_payment(State((state, base)): State<Shared>, Path(id): Path<String>
 }
 
 async fn rates(State((state, _)): State<Shared>) -> (StatusCode, Json<Value>) {
+    let delay = state.lock().unwrap().rate_delay;
+    tokio::time::sleep(delay).await;
     let mut s = state.lock().unwrap();
     s.rate_calls += 1;
     match s.btc_usd {

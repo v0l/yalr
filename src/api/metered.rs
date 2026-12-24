@@ -141,6 +141,7 @@ pub struct Metered {
     log: Option<Pending>,
     trace: Trace,
     billing: Option<BillingGuard>,
+    request_id: String,
 }
 
 fn billing_error(e: BillingError) -> HandlerError {
@@ -161,11 +162,12 @@ impl Metered {
         body: impl FnOnce() -> Vec<u8>,
     ) -> Self {
         let trace = Trace::new();
+        let request_id = uuid::Uuid::new_v4().to_string();
         let settings = settings::get();
         let log = settings.enabled.then(|| {
             let user = &authenticated.user;
             let inbound = Inbound {
-                request_id: uuid::Uuid::new_v4().to_string(),
+                request_id: request_id.clone(),
                 endpoint: info.endpoint,
                 stream: info.stream,
                 model: info.model.to_string(),
@@ -186,7 +188,17 @@ impl Metered {
             log,
             trace,
             billing: None,
+            request_id,
         }
+    }
+
+    pub fn request_id(&self) -> &str {
+        &self.request_id
+    }
+
+    pub async fn accept(mut self, response: Vec<u8>) {
+        self.billing = None;
+        self.succeed(response, None).await;
     }
 
     pub fn trace(&self) -> &Trace {

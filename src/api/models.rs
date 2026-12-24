@@ -174,7 +174,7 @@ pub async fn public_models(State(state): State<std::sync::Arc<AppState>>) -> Jso
 
 impl PublicPricing {
     pub fn in_usd(&self, usd_per_btc: f64) -> PublicPricing {
-        let usd = |sats: f64| sats * usd_per_btc / 100_000_000.0;
+        let usd = |sats: f64| sats * usd_per_btc / crate::payments::biller::SATS_PER_BTC;
         PublicPricing {
             prompt: usd(self.prompt),
             completion: usd(self.completion),
@@ -186,7 +186,7 @@ impl PublicPricing {
 }
 
 async fn usd_per_btc(state: &AppState) -> Option<f64> {
-    state.payments_state.as_ref()?.provider()?.btc_usd().await
+    state.payments_state.as_ref()?.provider()?.btc_rate("USD").await
 }
 
 pub async fn public_model_list(state: &std::sync::Arc<AppState>) -> Vec<PublicModel> {

@@ -14,8 +14,18 @@ use crate::providers::video::VideoCall;
 use crate::providers::{OpenAiProvider, Provider};
 use crate::state::AppState;
 
+mod billing;
+
 async fn app(upstreams: &[(&str, &MockServer)]) -> (axum::Router, Vec<String>) {
-    let db = Database::test().await;
+    let (state, tokens) = app_state(upstreams, Database::test().await, None).await;
+    (build_app(state), tokens)
+}
+
+async fn app_state(
+    upstreams: &[(&str, &MockServer)],
+    db: Database,
+    payments: Option<crate::payments::PaymentsState>,
+) -> (Arc<AppState>, Vec<String>) {
     let metrics_store = MetricsStore::new(1000);
     let router = Arc::new(crate::router::engine::Router::new(metrics_store.clone(), Arc::new(db.clone())));
     let mut providers: Vec<Arc<dyn Provider>> = Vec::new();
@@ -42,7 +52,7 @@ async fn app(upstreams: &[(&str, &MockServer)]) -> (axum::Router, Vec<String>) {
         metrics_store: metrics_store.clone().into(),
         session_store: session_store.clone(),
         db: Arc::new(db),
-        payments_state: None,
+        payments_state: payments.map(Arc::new),
         oauth_pending: Default::default(),
         model_cache: Default::default(),
         modality_cache: Default::default(),
@@ -64,7 +74,7 @@ async fn app(upstreams: &[(&str, &MockServer)]) -> (axum::Router, Vec<String>) {
             .unwrap();
         tokens.push(session_store.create(username, true, 86400).await);
     }
-    (build_app(state), tokens)
+    (state, tokens)
 }
 
 async fn send(app: &axum::Router, token: &str, verb: &str, uri: &str, body: &str) -> (StatusCode, String, Vec<u8>) {

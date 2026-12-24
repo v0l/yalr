@@ -65,7 +65,7 @@ impl PaymentProvider for GatewayService {
         Err(last)
     }
 
-    async fn btc_usd(&self) -> Option<f64> {
-        GatewayService::btc_usd(self).await
+    async fn btc_rate(&self, currency: &str) -> Option<f64> {
+        GatewayService::btc_rate(self, currency).await
     }
 }

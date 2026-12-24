@@ -48,6 +48,31 @@ const SUMS: &str = "CAST(COALESCE(SUM(requests), 0) AS SIGNED) AS requests,
 const CURRENT_HOUR: &str = "DATE_FORMAT(UTC_TIMESTAMP(), '%Y-%m-%d %H:00:00')";
 
 impl Database {
+    pub async fn add_api_key_cost(
+        &self,
+        api_key_id: i64,
+        model: &str,
+        cost_msat: i64,
+        cost_usd: f64,
+    ) -> Result<(), sqlx::Error> {
+        sqlx::query(&format!(
+            "INSERT INTO api_key_usage
+                (api_key_id, hour, model, requests, prompt_tokens, completion_tokens,
+                 cached_tokens, cache_write_tokens, cost_msat, cost_usd)
+             VALUES (?, {CURRENT_HOUR}, ?, 0, 0, 0, 0, 0, ?, ?)
+             ON DUPLICATE KEY UPDATE
+                cost_msat = cost_msat + VALUES(cost_msat),
+                cost_usd = cost_usd + VALUES(cost_usd)",
+        ))
+        .bind(api_key_id)
+        .bind(model)
+        .bind(cost_msat)
+        .bind(cost_usd)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
     pub async fn record_api_key_usage(
         &self,
         api_key_id: i64,

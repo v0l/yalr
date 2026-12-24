@@ -82,7 +82,7 @@ pub trait PaymentProvider: Send + Sync {
 
     async fn refund(&self, user_id: i64, amount_msat: i64, invoice: &str) -> Result<String, String>;
 
-    async fn btc_usd(&self) -> Option<f64> {
+    async fn btc_rate(&self, _currency: &str) -> Option<f64> {
         None
     }
 }
