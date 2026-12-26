@@ -82,13 +82,19 @@ async fn harness(model: &str) -> Harness {
 
 impl Harness {
     async fn send(&self, uri: &str, content_type: &str, body: Vec<u8>) -> (StatusCode, Vec<u8>) {
-        let request = Request::builder()
+        self.send_with(uri, content_type, &[], body).await
+    }
+
+    async fn send_with(&self, uri: &str, content_type: &str, extra: &[(&str, &str)], body: Vec<u8>) -> (StatusCode, Vec<u8>) {
+        let mut request = Request::builder()
             .method("POST")
             .uri(uri)
             .header("authorization", format!("Bearer {KEY}"))
-            .header("content-type", content_type)
-            .body(Body::from(body))
-            .unwrap();
+            .header("content-type", content_type);
+        for (name, value) in extra {
+            request = request.header(*name, *value);
+        }
+        let request = request.body(Body::from(body)).unwrap();
         let response = create_test_app(self.state.clone()).await.oneshot(request).await.unwrap();
         let status = response.status();
         let bytes = axum::body::to_bytes(response.into_body(), 1 << 26).await.unwrap();
@@ -477,3 +483,4 @@ async fn a_responses_failover_bills_the_cached_prefix_and_charges_the_failed_pro
 
 mod failed;
 mod responses_stream;
+mod session_header;

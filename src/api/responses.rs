@@ -60,7 +60,7 @@ pub async fn create_response(
         let result = state
             .config
             .router
-            .responses_stream(&request, Some(metrics_user(&authenticated)), Some(metered.trace()))
+            .responses_stream(&request, session.as_deref(), Some(metrics_user(&authenticated)), Some(metered.trace()))
             .await;
         return match result {
             Ok(upstream) => {

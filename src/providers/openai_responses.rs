@@ -4,12 +4,14 @@ use futures::StreamExt;
 use super::openai_audio::{http_error, map_reqwest_error, retry_after_secs};
 use super::provider_trait::ResponsesStream;
 use super::{OpenAiProvider, ProviderError};
+use crate::router::sticky::SESSION_HEADER;
 
 impl OpenAiProvider {
     pub(crate) async fn responses_event_stream(
         &self,
         request: &CreateResponse,
         body_defaults: &serde_json::Map<String, serde_json::Value>,
+        session: Option<&str>,
     ) -> Result<ResponsesStream, ProviderError> {
         let mut wire = serde_json::to_value(request).map_err(|e| ProviderError::Other(e.into()))?;
         if let Some(object) = wire.as_object_mut() {
@@ -20,6 +22,9 @@ impl OpenAiProvider {
         }
         let url = format!("{}/responses", self.base_url.trim_end_matches('/'));
         let mut req = self.http_client.post(&url).json(&wire);
+        if let Some(id) = self.cache_hint.responses_session_header(request, session) {
+            req = req.header(SESSION_HEADER, id);
+        }
         if !self.api_key.is_empty() {
             req = req.bearer_auth(&self.api_key);
         }
@@ -63,7 +68,7 @@ mod tests {
             .mount(&server)
             .await;
         let provider = OpenAiProvider::new("p", None, &format!("{}/v1", server.uri()), Some("k"));
-        let mut out = Provider::responses_stream(&provider, &request(), &Default::default()).await.unwrap();
+        let mut out = Provider::responses_stream(&provider, &request(), &Default::default(), None).await.unwrap();
         assert_eq!(out.content_type, "text/event-stream");
         let chunk = out.stream.next().await.unwrap().unwrap();
         assert_eq!(&chunk[..], b"data: {}\n\n");
@@ -74,7 +79,7 @@ mod tests {
         let server = MockServer::start().await;
         Mock::given(method("POST")).respond_with(ResponseTemplate::new(404)).mount(&server).await;
         let provider = OpenAiProvider::new("p", None, &format!("{}/v1", server.uri()), Some("k"));
-        let err = Provider::responses_stream(&provider, &request(), &Default::default()).await.err().unwrap();
+        let err = Provider::responses_stream(&provider, &request(), &Default::default(), None).await.err().unwrap();
         assert!(matches!(err, ProviderError::Unsupported(_)), "got {err:?}");
     }
 }

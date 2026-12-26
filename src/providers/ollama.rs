@@ -208,8 +208,9 @@ impl Provider for OllamaProvider {
         &self,
         request: &CreateResponse,
         body_defaults: &serde_json::Map<String, serde_json::Value>,
+        session: Option<&str>,
     ) -> Result<ApiResponse, ProviderError> {
-        self.inner.responses_with_body(request, body_defaults).await
+        self.inner.responses_with_body(request, body_defaults, session).await
     }
 
     async fn transcriptions(
@@ -230,8 +231,9 @@ impl Provider for OllamaProvider {
         &self,
         request: &CreateResponse,
         body_defaults: &serde_json::Map<String, serde_json::Value>,
+        session: Option<&str>,
     ) -> Result<crate::providers::provider_trait::ResponsesStream, ProviderError> {
-        self.inner.responses_stream(request, body_defaults).await
+        self.inner.responses_stream(request, body_defaults, session).await
     }
 
     async fn image_generations(

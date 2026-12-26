@@ -26,6 +26,8 @@ pub struct ModelListResponse {
 
 pub mod audio;
 pub mod cache_key;
+#[cfg(test)]
+mod session_header_tests;
 pub mod compress;
 pub mod decision;
 pub mod effort;

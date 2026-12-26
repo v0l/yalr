@@ -313,6 +313,10 @@ impl ChatRequest {
         self
     }
 
+    pub fn session_header(&self) -> Option<&str> {
+        self.session_header.as_deref()
+    }
+
     pub fn session_id(&self) -> Option<&str> {
         self.session_header.as_deref().or(self.inner.prompt_cache_key.as_deref())
     }

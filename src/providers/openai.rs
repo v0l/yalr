@@ -1,5 +1,7 @@
 use super::*;
 use async_openai::config::OpenAIConfig;
+use async_openai::traits::RequestOptionsBuilder;
+use crate::router::sticky::SESSION_HEADER;
 use async_openai::Client;
 use async_openai::types::responses::{CreateResponse, Response as ApiResponse};
 use futures::stream::BoxStream;
@@ -235,7 +237,7 @@ pub struct OpenAiProvider {
     pub(crate) api_key: String,
     /// Cached model list
     models_cache: ModelsCache,
-    cache_hint: crate::providers::cache_key::CacheHint,
+    pub(crate) cache_hint: crate::providers::cache_key::CacheHint,
 }
 
 impl OpenAiProvider {
@@ -252,13 +254,17 @@ impl OpenAiProvider {
 
     fn trace_upstream(&self, request: &ChatRequest, wire: &serde_json::Value) {
         let Some(trace) = request.trace() else { return };
+        let mut headers = vec![
+            ("authorization".to_string(), crate::request_log::redact::mask(&self.api_key)),
+            ("content-type".to_string(), "application/json".to_string()),
+            ("x-yalr-note".to_string(), "headers reconstructed, sent by async-openai".to_string()),
+        ];
+        if let Some(id) = self.cache_hint.chat_session_header(request) {
+            headers.push((SESSION_HEADER.to_string(), id));
+        }
         trace.upstream_request(
             &format!("{}/chat/completions", self.base_url),
-            vec![
-                ("authorization".to_string(), crate::request_log::redact::mask(&self.api_key)),
-                ("content-type".to_string(), "application/json".to_string()),
-                ("x-yalr-note".to_string(), "headers reconstructed, sent by async-openai".to_string()),
-            ],
+            headers,
             serde_json::to_vec(wire).unwrap_or_default(),
         );
     }
@@ -330,8 +336,9 @@ impl Provider for OpenAiProvider {
         &self,
         request: &CreateResponse,
         body_defaults: &serde_json::Map<String, serde_json::Value>,
+        session: Option<&str>,
     ) -> Result<crate::providers::provider_trait::ResponsesStream, ProviderError> {
-        self.responses_event_stream(request, body_defaults).await
+        self.responses_event_stream(request, body_defaults, session).await
     }
 
     async fn image_generations(
@@ -368,12 +375,11 @@ impl Provider for OpenAiProvider {
     ) -> Result<crate::providers::ChatResponse, ProviderError> {
         let request_value = self.wire_with_cache_hint(request)?;
         self.trace_upstream(request, &request_value);
-        let response = self
-            .client
-            .chat()
-            .create_byot(request_value)
-            .await
-            .map_err(map_openai_error)?;
+        let mut chat = self.client.chat();
+        if let Some(id) = self.cache_hint.chat_session_header(request) {
+            chat = chat.header(SESSION_HEADER, id).map_err(map_openai_error)?;
+        }
+        let response = chat.create_byot(request_value).await.map_err(map_openai_error)?;
         Ok(response)
     }
 
@@ -395,9 +401,21 @@ impl Provider for OpenAiProvider {
         // Serialize request once at the start
         let request_value = self.wire_with_cache_hint(&request)?;
         self.trace_upstream(&request, &request_value);
+        let session = self.cache_hint.chat_session_header(&request);
 
         let stream = async move {
-            match client.chat().create_stream_byot(request_value.clone()).await {
+            let chat = match session {
+                Some(id) => client.chat().header(SESSION_HEADER, id),
+                None => Ok(client.chat()),
+            };
+            let chat = match chat {
+                Ok(chat) => chat,
+                Err(e) => {
+                    return Box::pin(futures::stream::once(async move { Err(map_openai_error(e)) }))
+                        as BoxStream<'static, Result<StreamingChunk, ProviderError>>;
+                }
+            };
+            match chat.create_stream_byot(request_value.clone()).await {
                 Ok(stream) => {
                     Box::pin(stream.map(move |result: Result<serde_json::Value, async_openai::error::OpenAIError>| {
                         match result {
@@ -511,27 +529,23 @@ impl Provider for OpenAiProvider {
         &self,
         request: &CreateResponse,
         body_defaults: &serde_json::Map<String, serde_json::Value>,
+        session: Option<&str>,
     ) -> Result<ApiResponse, ProviderError> {
-        if body_defaults.is_empty() {
-            return self.responses(request).await;
-        }
         let mut wire = serde_json::to_value(request).map_err(|e| ProviderError::Other(e.into()))?;
         if let Some(object) = wire.as_object_mut() {
             for (key, field) in body_defaults {
                 object.entry(key.clone()).or_insert_with(|| field.clone());
             }
         }
-        self.client.responses().create_byot(wire).await.map_err(map_openai_error)
+        let mut responses = self.client.responses();
+        if let Some(id) = self.cache_hint.responses_session_header(request, session) {
+            responses = responses.header(SESSION_HEADER, id).map_err(map_openai_error)?;
+        }
+        responses.create_byot(wire).await.map_err(map_openai_error)
     }
 
     async fn responses(&self, request: &CreateResponse) -> Result<ApiResponse, ProviderError> {
-        let response = self
-            .client
-            .responses()
-            .create(request.clone())
-            .await
-            .map_err(map_openai_error)?;
-        Ok(response)
+        self.responses_with_body(request, &Default::default(), None).await
     }
 
     async fn get_runtime_info(&self, model_id: &str) -> Result<Option<ModelRuntimeInfo>, ProviderError> {
@@ -1010,7 +1024,7 @@ mod tests {
         }))
         .unwrap();
         let configured = defaults(serde_json::json!({"provider": {"order": ["x"]}, "temperature": 0.9}));
-        let _ = provider.responses_with_body(&request, &configured).await;
+        let _ = provider.responses_with_body(&request, &configured, None).await;
         let sent: serde_json::Value =
             serde_json::from_slice(&server.received_requests().await.unwrap()[0].body).unwrap();
         assert_eq!(sent["provider"], serde_json::json!({"order": ["x"]}));

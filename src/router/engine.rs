@@ -1675,6 +1675,7 @@ impl Router {
     ) -> Result<ApiResponse, RouterError> {
         let start = Instant::now();
         let original_model = request.model.clone().unwrap_or_default();
+        let client_session = session;
         let session = session_key(user.as_ref(), &original_model, session.or(request.prompt_cache_key.as_deref()));
 
         let candidates = self.collect_routed(&original_model, session.as_ref(), user.as_ref().and_then(|u| u.id)).await?;
@@ -1736,7 +1737,7 @@ impl Router {
                 trace.set_selection(selection.as_ref());
                 trace.set_upstream_model(&resolved_model);
             }
-            let result = provider.responses_with_body(&actual_request, &extra_body).await;
+            let result = provider.responses_with_body(&actual_request, &extra_body, client_session).await;
             let total_latency = start.elapsed();
             if let Some(trace) = trace {
                 trace.end_attempt(result.as_ref().err().map(|e| e.to_string()));

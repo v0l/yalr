@@ -1,6 +1,9 @@
+use crate::providers::ChatRequest;
 use async_openai::types::chat::{
     ChatCompletionRequestMessage, ChatCompletionRequestUserMessageContent,
 };
+use async_openai::types::responses::CreateResponse;
+use reqwest::header::HeaderValue;
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 
@@ -75,12 +78,75 @@ pub fn conversation_key(
         return Some(key.chars().take(OPENAI_KEY_MAX_CHARS).collect());
     }
     let first_user = first_user_text(messages)?;
+    Some(hashed_key(&leading_system_text(messages), &first_user))
+}
+
+fn hashed_key(system: &str, first_user: &str) -> String {
     let mut hasher = Sha256::new();
-    hasher.update(leading_system_text(messages).as_bytes());
+    hasher.update(system.as_bytes());
     hasher.update([0u8]);
     hasher.update(first_user.as_bytes());
     let digest = hex::encode(hasher.finalize());
-    Some(format!("{KEY_PREFIX}{}", &digest[..KEY_HEX_CHARS]))
+    format!("{KEY_PREFIX}{}", &digest[..KEY_HEX_CHARS])
+}
+
+fn responses_key(request: &CreateResponse) -> Option<String> {
+    let body = serde_json::to_value(request).ok()?;
+    let continues = ["previous_response_id", "conversation"]
+        .iter()
+        .any(|field| body.get(*field).is_some_and(|v| !v.is_null()));
+    if continues {
+        return None;
+    }
+    let text = |value: &Value| value.as_str().map_or_else(|| value.to_string(), str::to_string);
+    let input = body.get("input")?;
+    let items = input.as_array().map(Vec::as_slice).unwrap_or_default();
+    let content_of = |roles: &[&str]| {
+        items
+            .iter()
+            .find(|item| item.get("role").and_then(Value::as_str).is_some_and(|r| roles.contains(&r)))
+            .and_then(|item| item.get("content"))
+            .map(text)
+    };
+    let first_user = match input.as_str() {
+        Some(prompt) => prompt.to_string(),
+        None => content_of(&["user"])?,
+    };
+    let system = body
+        .get("instructions")
+        .filter(|v| !v.is_null())
+        .map(text)
+        .or_else(|| content_of(&["system", "developer"]))
+        .unwrap_or_default();
+    let system: String = system.chars().take(SYSTEM_PREFIX_CHARS).collect();
+    Some(hashed_key(&system, &first_user))
+}
+
+fn client_session(candidates: [Option<&str>; 2]) -> Option<&str> {
+    candidates
+        .into_iter()
+        .flatten()
+        .find(|id| !id.trim().is_empty() && HeaderValue::from_str(id).is_ok())
+}
+
+impl CacheHint {
+    pub fn chat_session_header(self, request: &ChatRequest) -> Option<String> {
+        if self != CacheHint::None {
+            return None;
+        }
+        client_session([request.session_header(), request.prompt_cache_key.as_deref()])
+            .map(str::to_string)
+            .or_else(|| conversation_key(&request.messages, None))
+    }
+
+    pub fn responses_session_header(self, request: &CreateResponse, header: Option<&str>) -> Option<String> {
+        if self != CacheHint::None {
+            return None;
+        }
+        client_session([header, request.prompt_cache_key.as_deref()])
+            .map(str::to_string)
+            .or_else(|| responses_key(request))
+    }
 }
 
 pub fn apply_cache_hint(
@@ -108,7 +174,23 @@ fn insert(object: &mut Map<String, Value>, field: &str, key: String) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::providers::ChatRequest;
+
+    #[test]
+    fn openai_and_openrouter_hosts_get_no_session_header() {
+        let request: ChatRequest =
+            serde_json::from_str(r#"{"model":"m","messages":[{"role":"user","content":"hi"}]}"#).unwrap();
+        let request = request.with_session_header(Some("conv".to_string()));
+        let response: CreateResponse = serde_json::from_str(r#"{"model":"m","input":"hi"}"#).unwrap();
+        for (url, expected) in [
+            ("https://api.openai.com/v1", None),
+            ("https://openrouter.ai/api/v1", None),
+            ("http://10.0.0.2:8000/v1", Some("conv")),
+        ] {
+            let hint = CacheHint::for_base_url(url);
+            assert_eq!(hint.chat_session_header(&request).as_deref(), expected, "{url}");
+            assert_eq!(hint.responses_session_header(&response, Some("conv")).as_deref(), expected, "{url}");
+        }
+    }
 
     fn messages(json: &str) -> Vec<ChatCompletionRequestMessage> {
         let request: ChatRequest = serde_json::from_str(json).unwrap();

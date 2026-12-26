@@ -156,8 +156,9 @@ pub trait Provider: Send + Sync {
         &self,
         request: &CreateResponse,
         body_defaults: &serde_json::Map<String, serde_json::Value>,
+        session: Option<&str>,
     ) -> Result<ApiResponse, ProviderError> {
-        let _ = body_defaults;
+        let _ = (body_defaults, session);
         self.responses(request).await
     }
 
@@ -165,8 +166,9 @@ pub trait Provider: Send + Sync {
         &self,
         request: &CreateResponse,
         body_defaults: &serde_json::Map<String, serde_json::Value>,
+        session: Option<&str>,
     ) -> Result<ResponsesStream, ProviderError> {
-        let _ = (request, body_defaults);
+        let _ = (request, body_defaults, session);
         Err(ProviderError::Unsupported(
             "This provider does not support streaming the Responses API".to_string(),
         ))
