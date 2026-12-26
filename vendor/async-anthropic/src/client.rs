@@ -4,7 +4,7 @@ use reqwest::StatusCode;
 use reqwest_eventsource::{Event, EventSource, RequestBuilderExt as _};
 use secrecy::ExposeSecret;
 use serde::{de::DeserializeOwned, Serialize};
-use std::{pin::Pin, time::Duration};
+use std::{pin::Pin, str::FromStr, time::Duration};
 use tokio_stream::{Stream, StreamExt as _};
 
 use crate::{
@@ -54,6 +54,8 @@ pub struct Client {
     beta: Option<String>,
     #[builder(default)]
     backoff: ExponentialBackoff,
+    #[builder(default)]
+    extra_headers: Vec<(String, String)>,
 }
 
 impl Default for Client {
@@ -73,6 +75,7 @@ impl Default for Client {
             beta: None,
             base_url: BASE_URL.to_string(),
             backoff,
+            extra_headers: Vec::new(),
         }
     }
 }
@@ -123,7 +126,26 @@ impl Client {
         if let Some(beta_value) = &self.beta {
             headers.insert("anthropic-beta", beta_value.parse().unwrap());
         }
+        for (name, value) in self.extra_headers.iter() {
+            if let (Ok(name), Ok(value)) = (
+                reqwest::header::HeaderName::from_str(name),
+                reqwest::header::HeaderValue::from_str(value),
+            ) {
+                headers.insert(name, value);
+            }
+        }
         headers
+    }
+
+    pub fn set_header(&mut self, name: impl Into<String>, value: impl Into<String>) {
+        let name = name.into();
+        self.remove_header(&name);
+        self.extra_headers.push((name, value.into()));
+    }
+
+    pub fn remove_header(&mut self, name: &str) {
+        self.extra_headers
+            .retain(|(existing, _)| !existing.eq_ignore_ascii_case(name));
     }
 
     fn format_url(&self, path: &str) -> String {

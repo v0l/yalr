@@ -104,19 +104,42 @@ async fn recorded(kind: ProviderType, call: Call, session: Option<&str>, extra: 
 }
 
 #[tokio::test]
-async fn every_openai_compatible_call_passes_the_client_session_on() {
+async fn every_provider_call_passes_the_client_session_on() {
     let mut missing = Vec::new();
     for kind in api_key_types() {
         for call in CALLS {
+            if kind == ProviderType::Anthropic && matches!(call, Call::Responses | Call::ResponsesStream) {
+                continue;
+            }
             let sent = recorded(kind, call, Some("conv-1"), json!({})).await;
-            if kind == ProviderType::Anthropic {
-                assert!(sent.iter().all(Option::is_none), "{kind:?} {call:?}: {sent:?}");
-            } else if sent != [Some("conv-1".to_string())] {
+            if sent != [Some("conv-1".to_string())] {
                 missing.push(format!("{kind:?} {call:?}: {sent:?}"));
             }
         }
     }
     assert!(missing.is_empty(), "{missing:#?}");
+}
+
+#[tokio::test]
+async fn api_anthropic_com_is_sent_no_session_header() {
+    let request = chat(json!({})).with_session_header(Some("conv-1".to_string()));
+    let host_urls = [
+        "https://api.anthropic.com",
+        "https://API.ANTHROPIC.COM/v1",
+        "",
+    ];
+    for url in host_urls {
+        assert!(crate::providers::anthropic::session_header(url, &request).is_none(), "{url}");
+    }
+    for url in ["http://10.0.0.2:8080/v1", "https://anthropic-proxy.example.com"] {
+        assert_eq!(
+            crate::providers::anthropic::session_header(url, &request).as_deref(),
+            Some("conv-1"),
+            "{url}"
+        );
+    }
+    let derived = crate::providers::anthropic::session_header("http://10.0.0.2:8080/v1", &chat(json!({})));
+    assert!(derived.as_deref().is_some_and(|k| k.starts_with("yalr-")), "{derived:?}");
 }
 
 #[tokio::test]

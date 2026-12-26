@@ -23,6 +23,25 @@ pub use convert::{prompt_cache_enabled, set_prompt_cache_enabled};
 pub use convert::CACHE_TOGGLE_TEST_LOCK;
 use response::{anthropic_chat_response, map_anthropic_error};
 
+pub(crate) fn session_header(base_url: &str, request: &ChatRequest) -> Option<String> {
+    let host = if base_url.trim().is_empty() {
+        Some("api.anthropic.com".to_string())
+    } else {
+        url::Url::parse(base_url)
+            .ok()
+            .and_then(|u| u.host_str().map(str::to_ascii_lowercase))
+    };
+    if host.as_deref() == Some("api.anthropic.com") {
+        return None;
+    }
+    let id = [request.session_header(), request.prompt_cache_key.as_deref()]
+        .into_iter()
+        .flatten()
+        .find(|id| !id.trim().is_empty() && reqwest::header::HeaderValue::from_str(id).is_ok());
+    id.map(str::to_string)
+        .or_else(|| crate::providers::cache_key::conversation_key(&request.messages, None))
+}
+
 /// Anthropic-specific provider using the async-anthropic crate.
 ///
 /// Anthropic uses the Messages API (not OpenAI-compatible chat completions),
@@ -69,6 +88,14 @@ impl AnthropicProvider {
         self.client = build_client(&self.base_url, key, Some(clients.api.clone())).with_backoff(crate::providers::egress::no_retry());
         self.http_client = clients.http.clone();
         self
+    }
+
+    fn client_for(&self, request: &ChatRequest) -> async_anthropic::Client {
+        let mut client = self.client.clone();
+        if let Some(id) = session_header(&self.base_url, request) {
+            client.set_header(crate::router::sticky::SESSION_HEADER, id);
+        }
+        client
     }
 
 }
@@ -118,7 +145,7 @@ impl Provider for AnthropicProvider {
         let anthropic_request = build_anthropic_request(system, messages, request, request.required_max_tokens(None));
 
         let response = self
-            .client
+            .client_for(request)
             .messages()
             .create(anthropic_request)
             .await
@@ -134,7 +161,11 @@ impl Provider for AnthropicProvider {
         BoxStream<'static, Result<StreamingChunk, ProviderError>>,
         ProviderError,
     > {
-        stream::chat_completions_stream(self.client.clone(), request, request.required_max_tokens(None))
+        stream::chat_completions_stream(
+            self.client_for(request),
+            request,
+            request.required_max_tokens(None),
+        )
     }
 
     async fn listed_modalities(&self, model: &str) -> Option<ListedModalities> {
